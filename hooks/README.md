@@ -1,0 +1,46 @@
+# hooks/ — quy ước chung các ví dụ
+
+Mỗi ví dụ là một DLL (`hookdll.dll`) dùng Detours để patch vài hàm WinAPI ngay trong bộ nhớ
+của **một process cụ thể** — chỉ ảnh hưởng process đã bị inject DLL, không ảnh hưởng process khác
+và không sửa file hệ thống trên đĩa.
+
+## Cách inject
+
+Dùng `withdll.exe` (có sẵn trong `Detours/bin.X64/`) để khởi động một process mới với DLL được
+load trước khi `main`/entry point của app đó chạy:
+
+```powershell
+withdll.exe /d:hookdll.dll <app.exe> [args...]
+```
+
+Giới hạn: `withdll.exe` chỉ inject vào process nó **tự khởi động**. Nếu app đó tự spawn thêm
+process con (ví dụ Chrome sinh nhiều process GPU/renderer/utility), các process con đó **không**
+tự động có DLL, trừ khi ta tự inject tiếp vào từng process con.
+
+## Cấu trúc mỗi ví dụ
+
+- `README.md` — mô tả hook cái gì, chặn/log cái gì, cách test
+- `src/*.cpp` — mã nguồn
+- `build.ps1` — build ra `bin/` (không commit `bin/`)
+- `bin/hook_log.txt` — log runtime, sinh ra khi chạy, không commit
+
+## Mẫu code chung giữa các ví dụ
+
+- `LogLine()` — ghi log có timestamp, thread-safe, có cờ `t_inLog` chống đệ quy (hook tự gọi log,
+  log lại gọi WriteFile — không hook WriteFile nên an toàn, nhưng vẫn giữ cờ cho chắc).
+- `DetourAttach`/`DetourDetach` trong `DllMain` (`DLL_PROCESS_ATTACH`/`DLL_PROCESS_DETACH`).
+- Lưu con trỏ hàm gốc (`True<TenHam>`) trước khi patch, để gọi lại hành vi thật khi không cần chặn.
+
+## Lưu ý khi hook các hàm mà hệ điều hành tự gọi lại đệ quy
+
+Một số hàm Windows (ví dụ `EndDoc` trên GDI khi in qua printer dùng EMF spool) tự gọi lại chính
+mình từ bên trong implementation thật (`gdi32full.dll!GdiResetDCEMF` gọi lại `EndDoc`). Vì hook
+patch tại entry point công khai, lệnh gọi nội bộ đó cũng bị bắt lại — log/hành vi hook có thể chạy
+2 lần cho 1 lần gọi logic. Đây là hành vi thật của Windows, không phải bug của Detours hay code hook.
+Nếu cần log/hành động đúng 1 lần, dùng một flag theo `hdc`/context để chỉ xử lý ở lệnh gọi ngoài
+cùng (tương tự `t_inLog` chống đệ quy log).
+
+## Ví dụ hiện có
+
+- [`04-clipboard`](04-clipboard/README.md) — chặn paste dữ liệu nhạy cảm sang process khác
+- [`05-printing`](05-printing/README.md) — hook GDI printing, chặn in theo tên tài liệu
