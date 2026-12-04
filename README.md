@@ -25,6 +25,18 @@ Mỗi ví dụ trong `hooks/` có cấu trúc giống nhau:
 └── bin/          sinh ra khi build (dll/exe/log/pdf) — KHÔNG commit
 ```
 
+## Lấy source (bao gồm Detours submodule)
+
+```powershell
+git clone --recurse-submodules <url-repo-nay>
+# hoặc, nếu đã clone roi:
+git submodule update --init --recursive
+```
+
+Sau đó build Detours theo hướng dẫn trong `Detours/README.md` (cần `nmake`) để có
+`Detours/lib.X64/detours.lib` và `Detours/bin.X64/withdll.exe` — các `build.ps1` trong `hooks/`
+cần 2 file này.
+
 ## Yêu cầu
 
 - Windows x64
