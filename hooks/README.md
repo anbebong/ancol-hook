@@ -51,5 +51,6 @@ app gọi `CopyFileW` trực tiếp. Phải hook thêm `CopyFileW` riêng mới 
 
 - [`01-file-open`](01-file-open/README.md) — hook `CreateFileW`, chặn mở file theo tên file
 - [`02-copy-saveas`](02-copy-saveas/README.md) — hook `CopyFileW`/`CopyFileExW`, chặn copy/save-as theo tên file nguồn
+- [`03-screenshot-protection`](03-screenshot-protection/README.md) — hook `CreateWindowExW`, tự loại window khỏi capture (chụp màn hình ra đen)
 - [`04-clipboard`](04-clipboard/README.md) — chặn paste dữ liệu nhạy cảm sang process khác
 - [`05-printing`](05-printing/README.md) — hook GDI printing, chặn in theo tên tài liệu
