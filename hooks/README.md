@@ -40,7 +40,16 @@ patch tại entry point công khai, lệnh gọi nội bộ đó cũng bị bắ
 Nếu cần log/hành động đúng 1 lần, dùng một flag theo `hdc`/context để chỉ xử lý ở lệnh gọi ngoài
 cùng (tương tự `t_inLog` chống đệ quy log).
 
+## Đừng giả định hàm "tương đương" sẽ tự forward cho nhau
+
+Lúc đầu làm `02-copy-saveas` chỉ hook `CopyFileExW` (giả định `CopyFileW` nội bộ gọi qua nó, như
+nhiều API Win32 khác vẫn làm). Thực nghiệm cho thấy **không đúng**: hook không bắt được gì khi
+app gọi `CopyFileW` trực tiếp. Phải hook thêm `CopyFileW` riêng mới bắt được. Kết luận: luôn build
++ test thực tế để xác nhận, không suy luận hành vi nội bộ Windows từ tên hàm hay tài liệu suông.
+
 ## Ví dụ hiện có
 
+- [`01-file-open`](01-file-open/README.md) — hook `CreateFileW`, chặn mở file theo tên file
+- [`02-copy-saveas`](02-copy-saveas/README.md) — hook `CopyFileW`/`CopyFileExW`, chặn copy/save-as theo tên file nguồn
 - [`04-clipboard`](04-clipboard/README.md) — chặn paste dữ liệu nhạy cảm sang process khác
 - [`05-printing`](05-printing/README.md) — hook GDI printing, chặn in theo tên tài liệu
