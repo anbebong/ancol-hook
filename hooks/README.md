@@ -47,9 +47,28 @@ nhiều API Win32 khác vẫn làm). Thực nghiệm cho thấy **không đúng*
 app gọi `CopyFileW` trực tiếp. Phải hook thêm `CopyFileW` riêng mới bắt được. Kết luận: luôn build
 + test thực tế để xác nhận, không suy luận hành vi nội bộ Windows từ tên hàm hay tài liệu suông.
 
+## Tìm điểm hợp lưu (choke point) thật, đừng chỉ hook API đầu tiên nghĩ ra
+
+Nhiều API Win32 "tương đương" (vd `CreateFileW`/`CreateFileA`) không forward cho nhau ở tầng
+cao, nhưng cùng forward xuống một hàm `Nt*` chung trong `ntdll.dll` ở tầng thấp hơn (vd cả hai
+đều gọi `NtCreateFile`). Xác nhận bằng thực nghiệm (hook quan sát + log, không chặn) trước khi
+quyết định hook ở tầng nào — xem `01-file-open` để biết cách kiểm chứng.
+
+Tuy nhiên, hook ở điểm hợp lưu thấp nhất **không phải luôn là lựa chọn đúng**:
+
+- Nếu tầng thấp hơn làm mất ngữ cảnh ngữ nghĩa cần để áp logic chặn (vd ở `02-copy-saveas`,
+  hook `NtCreateFile` sẽ thấy 2 lệnh mở file độc lập — mở nguồn và tạo đích — nhưng mất thông
+  tin "đây là 1 lệnh copy", dễ chặn nhầm việc mở file bình thường khác), nên giữ hook ở tầng
+  API cao hơn còn giữ được ngữ cảnh đó.
+- Nếu hành động không đi qua filesystem mà rời sang process khác qua RPC (vd in ấn ở
+  `05-printing` rời sang `spoolsv.exe`), điểm hợp lưu khả dụng trong phạm vi 1 process bị
+  inject chính là API cuối cùng còn chạy trong process đó (`StartDocW`) — không có "syscall
+  thấp hơn cùng tầng" để tìm, vì bước tiếp theo đã là ranh giới process mà Detours (chỉ patch
+  1 process) không chạm tới.
+
 ## Ví dụ hiện có
 
-- [`01-file-open`](01-file-open/README.md) — hook `CreateFileW`, chặn mở file theo tên file
+- [`01-file-open`](01-file-open/README.md) — hook `CreateFileW` + `NtCreateFile`, chặn mở file theo tên file
 - [`02-copy-saveas`](02-copy-saveas/README.md) — hook `CopyFileW`/`CopyFileExW`, chặn copy/save-as theo tên file nguồn
 - [`03-screenshot-protection`](03-screenshot-protection/README.md) — hook `CreateWindowExW`, tự loại window khỏi capture (chụp màn hình ra đen)
 - [`04-clipboard`](04-clipboard/README.md) — chặn paste dữ liệu nhạy cảm sang process khác

@@ -1,11 +1,22 @@
-// Hook CreateFileW - chan mo file neu TEN FILE (khong tinh duong dan) chua tu khoa
-// cam (vd "anpt"). Ap dung cho moi lenh mo file cua process bi inject, bat ke mo
-// de doc/ghi hay bang app nao (Notepad, Word, du lieu nguoi dung tu viet...).
+// Hook CreateFileW VA NtCreateFile - chan mo file neu TEN FILE (khong tinh duong dan)
+// chua tu khoa cam (vd "anpt"). Hook ca NtCreateFile (ntdll.dll) de kiem chung xem day
+// co phai diem hop luu chung cho CreateFileW/A/2 va CRT fopen hay khong (xem README).
 #include <windows.h>
+#include <winternl.h>
 #include <detours.h>
 #include <cstdio>
 #include <cstdarg>
 #include <locale.h>
+
+#pragma comment(lib, "ntdll.lib")
+
+// NtCreateFile khong co trong winternl.h day du - tu khai bao prototype (ntdll.lib
+// cua WDK co export san ten ham nay, cac struct lien quan da co trong winternl.h).
+extern "C" NTSTATUS NTAPI NtCreateFile(
+    PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
+    PIO_STATUS_BLOCK IoStatusBlock, PLARGE_INTEGER AllocationSize, ULONG FileAttributes,
+    ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions,
+    PVOID EaBuffer, ULONG EaLength);
 
 extern "C" __declspec(dllexport) void DummyExport() {}
 
@@ -96,6 +107,46 @@ HANDLE WINAPI DetourCreateFileW(
     return h;
 }
 
+static NTSTATUS (NTAPI *TrueNtCreateFile)(
+    PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, PLARGE_INTEGER,
+    ULONG, ULONG, ULONG, ULONG, PVOID, ULONG) = NtCreateFile;
+
+// STATUS_ACCESS_DENIED (0xC0000022) - ma loi NTSTATUS tuong duong ERROR_ACCESS_DENIED
+// o tang Nt*, de app phia tren (vd CreateFileW) tu dich lai thanh ERROR_ACCESS_DENIED.
+#ifndef STATUS_ACCESS_DENIED
+#define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022L)
+#endif
+
+NTSTATUS NTAPI DetourNtCreateFile(
+    PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
+    PIO_STATUS_BLOCK IoStatusBlock, PLARGE_INTEGER AllocationSize, ULONG FileAttributes,
+    ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions,
+    PVOID EaBuffer, ULONG EaLength)
+{
+    // ObjectAttributes->ObjectName la UNICODE_STRING, khong tat nhien ket thuc bang
+    // '\0' va co the la duong dan NT kieu "\??\C:\...", nen copy ra buffer rieng.
+    wchar_t nameBuf[512] = L"";
+    if (ObjectAttributes && ObjectAttributes->ObjectName && ObjectAttributes->ObjectName->Buffer) {
+        USHORT len = ObjectAttributes->ObjectName->Length / sizeof(WCHAR);
+        if (len >= _countof(nameBuf)) len = _countof(nameBuf) - 1;
+        memcpy(nameBuf, ObjectAttributes->ObjectName->Buffer, len * sizeof(WCHAR));
+        nameBuf[len] = L'\0';
+    }
+    const wchar_t* name = FileNameOnly(nameBuf);
+
+    if (ContainsCaseInsensitive(name, kBlockedKeyword)) {
+        LogLine(L"BLOCKED NtCreateFile - ten file chua tu khoa cam \"%s\": \"%s\" pid=%lu\n",
+                 kBlockedKeyword, nameBuf, GetCurrentProcessId());
+        return STATUS_ACCESS_DENIED;
+    }
+
+    NTSTATUS st = TrueNtCreateFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock,
+                                    AllocationSize, FileAttributes, ShareAccess, CreateDisposition,
+                                    CreateOptions, EaBuffer, EaLength);
+    LogLine(L"NtCreateFile - mo file \"%s\" status=0x%08lX pid=%lu\n", nameBuf, (unsigned long)st, GetCurrentProcessId());
+    return st;
+}
+
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
 {
     if (reason == DLL_PROCESS_ATTACH) {
@@ -105,12 +156,14 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         DetourTransactionBegin();
         DetourUpdateThread(GetCurrentThread());
         DetourAttach(&(PVOID&)TrueCreateFileW, DetourCreateFileW);
+        DetourAttach(&(PVOID&)TrueNtCreateFile, DetourNtCreateFile);
         DetourTransactionCommit();
         LogLine(L"=== attached, pid=%lu ===\n", GetCurrentProcessId());
     } else if (reason == DLL_PROCESS_DETACH) {
         DetourTransactionBegin();
         DetourUpdateThread(GetCurrentThread());
         DetourDetach(&(PVOID&)TrueCreateFileW, DetourCreateFileW);
+        DetourDetach(&(PVOID&)TrueNtCreateFile, DetourNtCreateFile);
         DetourTransactionCommit();
         DeleteCriticalSection(&g_cs);
     }
