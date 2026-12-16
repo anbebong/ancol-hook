@@ -66,6 +66,20 @@ Tuy nhiên, hook ở điểm hợp lưu thấp nhất **không phải luôn là 
   thấp hơn cùng tầng" để tìm, vì bước tiếp theo đã là ranh giới process mà Detours (chỉ patch
   1 process) không chạm tới.
 
+## Một hành động có thể không có 1 điểm hợp lưu duy nhất — phải rà đủ các đường độc lập
+
+Khác với mở file (chỉ 1 điểm hợp lưu là `NtCreateFile`, xem mục trên), thực nghiệm ở
+`06-delete-rename` cho thấy **xóa file có nhiều đường hoàn toàn độc lập**, không đi qua
+chung 1 hàm: `DeleteFileW` (API cao), `NtSetInformationFile` (app tự set disposition thủ
+công), và `NtCreateFile` với cờ `FILE_DELETE_ON_CLOSE` trong `CreateOptions` (mở file kèm
+cờ tự xóa khi đóng handle — xóa được file mà **không hề gọi** 2 hàm kia). Hook quan sát xác
+nhận: dùng cờ `FILE_DELETE_ON_CLOSE` không để lại dấu vết nào ở `NtSetInformationFile`.
+
+Bài học: sau khi tìm được 1 điểm hợp lưu và xác nhận nó bắt được các API cao đã biết, vẫn
+nên thử thêm các API/cờ "ít người để ý" khác có cùng hiệu ứng cuối (ở đây là "file biến
+mất") trước khi coi là đã chặn triệt để — một hành động có thể có nhiều đường độc lập, không
+phải lúc nào cũng quy về đúng 1 điểm.
+
 ## Ví dụ hiện có
 
 - [`01-file-open`](01-file-open/README.md) — hook `CreateFileW` + `NtCreateFile`, chặn mở file theo tên file
@@ -73,3 +87,4 @@ Tuy nhiên, hook ở điểm hợp lưu thấp nhất **không phải luôn là 
 - [`03-screenshot-protection`](03-screenshot-protection/README.md) — hook `CreateWindowExW`, tự loại window khỏi capture (chụp màn hình ra đen)
 - [`04-clipboard`](04-clipboard/README.md) — chặn paste dữ liệu nhạy cảm sang process khác
 - [`05-printing`](05-printing/README.md) — hook GDI printing, chặn in theo tên tài liệu
+- [`06-delete-rename`](06-delete-rename/README.md) — hook `DeleteFileW`/`MoveFileExW`/`NtSetInformationFile`/`NtCreateFile`, chặn xóa/đổi tên/di chuyển file theo tên (kể cả đường lách `FILE_DELETE_ON_CLOSE`)
