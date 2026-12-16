@@ -1,20 +1,25 @@
-// Hook xoa/doi ten/di chuyen file theo TEN FILE chua tu khoa cam (vd "anpt"), chan o
-// NHIEU DIEM vi "xoa file" tren Windows KHONG co 1 diem hop luu duy nhat (khac voi
-// mo file o 01-file-open, chi can hook NtCreateFile la du). Da kiem chung bang thuc
-// nghiem (hook quan sat + test that) 3 duong doc lap:
+// Hook xoa/doi ten/di chuyen/hardlink file theo TEN FILE chua tu khoa cam (vd "anpt").
+// Chan o NHIEU DIEM vi hanh vi nay KHONG co 1 diem hop luu duy nhat tren Windows
+// (khac voi mo file o 01-file-open, chi can hook NtCreateFile la du). Da kiem chung
+// bang thuc nghiem (hook quan sat + test that) cac duong doc lap sau:
 //
 //   1. DeleteFileW (KERNEL32)          - app goi xoa truc tiep
-//   2. MoveFileExW (KERNEL32)          - rename/move (doi ten = move cung thu muc)
+//   2. MoveFileExW (KERNEL32)          - rename/move (doi ten = move cung thu muc).
+//      Kiem chung: thuc su di qua NtSetInformationFile class 10 (FileRenameInformation).
 //   3. NtCreateFile voi FILE_DELETE_ON_CLOSE trong CreateOptions (ntdll.dll)
 //      - duong lach: mo file kem co nay roi dong handle, Windows tu xoa file, hoan
-//        toan KHONG goi DeleteFileW. Da kiem chung bang app test (mode "bypass"):
-//        neu chi hook DeleteFileW/MoveFileExW, duong nay lach qua hoan toan.
+//        toan KHONG goi DeleteFileW. Kiem chung bang app test (mode "bypass").
+//   4. CreateHardLinkW (KERNEL32) - duong lach KHAC cho "doi ten": tao 1 ten moi
+//      (co the chua tu khoa cam) tro toi cung noi dung file, hoan toan KHONG goi
+//      MoveFileExW. Kiem chung: di qua NtSetInformationFile class 11
+//      (FileLinkInformation) - KHAC han class 10/65 dung cho rename, nen hook rename
+//      ban dau khong bat duoc. Phai hook rieng ca CreateHardLinkW (tang cao, chan
+//      som) lan class 11 o NtSetInformationFile (tang thap, bat ca truong hop app tu
+//      goi thu cong).
 //
-// NtSetInformationFile (FileDispositionInformation/FileRenameInformation) duoc hook
-// o cac phien ban truoc de do thu them mot duong (app tu mo handle roi tu set
-// disposition/rename thu cong, khong qua DeleteFileW/MoveFileExW) nhung khong con
-// can thiet phai GIU LAI RIENG vi 2 API cao da hook deu di xuyen qua day - xem README
-// phan "Lich su kiem chung" de biet chi tiet qua trinh thuc nghiem.
+// NtSetInformationFile duoc hook cho 3 class: FileDispositionInformation(Ex) (xoa thu
+// cong), FileRenameInformation(Ex) (rename thu cong), FileLinkInformation (hardlink
+// thu cong) - xem README phan "Lich su kiem chung" de biet chi tiet qua trinh thuc nghiem.
 #include <windows.h>
 #include <winternl.h>
 #include <detours.h>
@@ -30,8 +35,14 @@
 #ifndef FileRenameInformation
 #define FileRenameInformation ((FILE_INFORMATION_CLASS)10)
 #endif
+#ifndef FileLinkInformation
+#define FileLinkInformation ((FILE_INFORMATION_CLASS)11)
+#endif
 #ifndef FileDispositionInformationEx
 #define FileDispositionInformationEx ((FILE_INFORMATION_CLASS)64)
+#endif
+#ifndef FileRenameInformationEx
+#define FileRenameInformationEx ((FILE_INFORMATION_CLASS)65)
 #endif
 #ifndef FILE_DELETE_ON_CLOSE
 #define FILE_DELETE_ON_CLOSE 0x00001000
@@ -42,12 +53,16 @@ typedef struct _FILE_DISPOSITION_INFORMATION {
     BOOLEAN DeleteFile;
 } FILE_DISPOSITION_INFORMATION, *PFILE_DISPOSITION_INFORMATION;
 
+// FILE_RENAME_INFORMATION va FILE_LINK_INFORMATION co layout giong het nhau.
 typedef struct _FILE_RENAME_INFORMATION {
     BOOLEAN ReplaceIfExists;
     HANDLE RootDirectory;
     ULONG FileNameLength;
     WCHAR FileName[1];
 } FILE_RENAME_INFORMATION, *PFILE_RENAME_INFORMATION;
+
+typedef FILE_RENAME_INFORMATION FILE_LINK_INFORMATION;
+typedef FILE_LINK_INFORMATION* PFILE_LINK_INFORMATION;
 
 extern "C" NTSTATUS NTAPI NtSetInformationFile(
     HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock, PVOID FileInformation,
@@ -104,6 +119,7 @@ static void LogLine(const wchar_t* fmt, ...)
 
 static BOOL (WINAPI *TrueDeleteFileW)(LPCWSTR) = DeleteFileW;
 static BOOL (WINAPI *TrueMoveFileExW)(LPCWSTR, LPCWSTR, DWORD) = MoveFileExW;
+static BOOL (WINAPI *TrueCreateHardLinkW)(LPCWSTR, LPCWSTR, LPSECURITY_ATTRIBUTES) = CreateHardLinkW;
 static NTSTATUS (NTAPI *TrueNtSetInformationFile)(
     HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS) = NtSetInformationFile;
 static NTSTATUS (NTAPI *TrueNtCreateFile)(
@@ -205,10 +221,14 @@ NTSTATUS NTAPI DetourNtSetInformationFile(
         }
     }
 
-    // Chan rename thu cong: app tu mo handle, goi NtSetInformationFile voi
-    // FileRenameInformation thay vi goi MoveFileExW. Kiem tra ca ten hien tai (nguon)
-    // lan ten moi (dich, nam trong FileInformation->FileName) chua tu khoa cam.
-    if (FileInformationClass == FileRenameInformation &&
+    // Chan rename thu cong (FileRenameInformation/Ex) VA hardlink thu cong
+    // (FileLinkInformation) - 2 struct nay co layout giong het nhau (ReplaceIfExists,
+    // RootDirectory, FileNameLength, FileName[]), chi khac y nghia: rename thi ten cu
+    // bien mat, hardlink thi ten cu VAN CON, chi them 1 ten moi tro cung noi dung.
+    // Voi ca 2, kiem tra ca ten hien tai (nguon) lan ten moi (dich) chua tu khoa cam.
+    if ((FileInformationClass == FileRenameInformation ||
+         FileInformationClass == FileRenameInformationEx ||
+         FileInformationClass == FileLinkInformation) &&
         Length >= sizeof(FILE_RENAME_INFORMATION)) {
         FILE_RENAME_INFORMATION* ri = (FILE_RENAME_INFORMATION*)FileInformation;
 
@@ -223,14 +243,39 @@ NTSTATUS NTAPI DetourNtSetInformationFile(
 
         if (ContainsCaseInsensitive(FileNameOnly(curPath), kBlockedKeyword) ||
             ContainsCaseInsensitive(FileNameOnly(newName), kBlockedKeyword)) {
-            LogLine(L"BLOCKED NtSetInformationFile(Rename) - ten file lien quan chua tu khoa cam \"%s\": \"%s\" -> \"%s\" pid=%lu\n",
-                     kBlockedKeyword, curPath, newName, GetCurrentProcessId());
+            const wchar_t* opName = (FileInformationClass == FileLinkInformation) ? L"Link" : L"Rename";
+            LogLine(L"BLOCKED NtSetInformationFile(%s) - ten file lien quan chua tu khoa cam \"%s\": \"%s\" -> \"%s\" pid=%lu\n",
+                     opName, kBlockedKeyword, curPath, newName, GetCurrentProcessId());
             if (IoStatusBlock) { IoStatusBlock->Status = STATUS_ACCESS_DENIED; IoStatusBlock->Information = 0; }
             return STATUS_ACCESS_DENIED;
         }
     }
 
     return TrueNtSetInformationFile(FileHandle, IoStatusBlock, FileInformation, Length, FileInformationClass);
+}
+
+// CreateHardLinkW - chan som o tang cao (truoc khi cham NtSetInformationFile), de
+// app khong ton cong goi xuong khi chac chan se bi tu choi. Kiem tra ca ten file
+// nguon (noi dung goc) lan ten lien ket moi chua tu khoa cam.
+BOOL WINAPI DetourCreateHardLinkW(LPCWSTR lpFileName, LPCWSTR lpExistingFileName, LPSECURITY_ATTRIBUTES lpSA)
+{
+    const wchar_t* newName = lpFileName ? FileNameOnly(lpFileName) : L"";
+    const wchar_t* srcName = lpExistingFileName ? FileNameOnly(lpExistingFileName) : L"";
+
+    if (ContainsCaseInsensitive(newName, kBlockedKeyword) ||
+        ContainsCaseInsensitive(srcName, kBlockedKeyword)) {
+        LogLine(L"BLOCKED CreateHardLinkW - ten file lien quan chua tu khoa cam \"%s\": \"%s\" -> \"%s\" pid=%lu\n",
+                 kBlockedKeyword, lpExistingFileName, lpFileName, GetCurrentProcessId());
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+
+    BOOL ret = TrueCreateHardLinkW(lpFileName, lpExistingFileName, lpSA);
+    DWORD savedErr = GetLastError();
+    LogLine(L"CreateHardLinkW - tao lien ket \"%s\" tro toi noi dung cua \"%s\" ret=%d pid=%lu\n",
+             lpFileName, lpExistingFileName, ret, GetCurrentProcessId());
+    SetLastError(savedErr);
+    return ret;
 }
 
 NTSTATUS NTAPI DetourNtCreateFile(
@@ -276,6 +321,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         DetourAttach(&(PVOID&)TrueMoveFileExW, DetourMoveFileExW);
         DetourAttach(&(PVOID&)TrueNtSetInformationFile, DetourNtSetInformationFile);
         DetourAttach(&(PVOID&)TrueNtCreateFile, DetourNtCreateFile);
+        DetourAttach(&(PVOID&)TrueCreateHardLinkW, DetourCreateHardLinkW);
         DetourTransactionCommit();
         LogLine(L"=== attached, pid=%lu ===\n", GetCurrentProcessId());
     } else if (reason == DLL_PROCESS_DETACH) {
@@ -285,6 +331,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         DetourDetach(&(PVOID&)TrueMoveFileExW, DetourMoveFileExW);
         DetourDetach(&(PVOID&)TrueNtSetInformationFile, DetourNtSetInformationFile);
         DetourDetach(&(PVOID&)TrueNtCreateFile, DetourNtCreateFile);
+        DetourDetach(&(PVOID&)TrueCreateHardLinkW, DetourCreateHardLinkW);
         DetourTransactionCommit();
         DeleteCriticalSection(&g_cs);
     }

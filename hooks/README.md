@@ -80,6 +80,14 @@ nên thử thêm các API/cờ "ít người để ý" khác có cùng hiệu �
 mất") trước khi coi là đã chặn triệt để — một hành động có thể có nhiều đường độc lập, không
 phải lúc nào cũng quy về đúng 1 điểm.
 
+Rà tiếp phần "đổi tên" trong `06-delete-rename` cho ra cùng bài học: `MoveFileExW` đi qua
+đúng `NtSetInformationFile` class 10 (`FileRenameInformation`) như dự đoán, nhưng
+`CreateHardLinkW` (tạo 1 tên mới trỏ tới cùng nội dung — cùng hiệu ứng cuối với rename nếu
+kèm xóa tên cũ) lại đi qua **class 11** (`FileLinkInformation`) hoàn toàn khác, nên hook
+rename không hề bắt được. Hai class này tình cờ có layout struct giống hệt nhau
+(`ReplaceIfExists`/`RootDirectory`/`FileNameLength`/`FileName[]`), chỉ khác ý nghĩa —
+dễ gây nhầm lẫn nếu không kiểm chứng số class thật bằng hook quan sát.
+
 ## Ví dụ hiện có
 
 - [`01-file-open`](01-file-open/README.md) — hook `CreateFileW` + `NtCreateFile`, chặn mở file theo tên file
