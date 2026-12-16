@@ -95,4 +95,5 @@ dễ gây nhầm lẫn nếu không kiểm chứng số class thật bằng hook
 - [`03-screenshot-protection`](03-screenshot-protection/README.md) — hook `CreateWindowExW`, tự loại window khỏi capture (chụp màn hình ra đen)
 - [`04-clipboard`](04-clipboard/README.md) — chặn paste dữ liệu nhạy cảm sang process khác
 - [`05-printing`](05-printing/README.md) — hook GDI printing, chặn in theo tên tài liệu
-- [`06-delete-rename`](06-delete-rename/README.md) — hook `DeleteFileW`/`MoveFileExW`/`NtSetInformationFile`/`NtCreateFile`, chặn xóa/đổi tên/di chuyển file theo tên (kể cả đường lách `FILE_DELETE_ON_CLOSE`)
+- [`06-delete-rename`](06-delete-rename/README.md) — hook `DeleteFileW`/`MoveFileExW`/`CreateHardLinkW`/`NtSetInformationFile`/`NtCreateFile`, chặn xóa/đổi tên/di chuyển/hardlink file theo tên
+- [`07-network-monitor`](07-network-monitor/README.md) — hook `connect`/`send` (Winsock), giám sát (không chặn) IP:port đích và kích thước dữ liệu gửi đi
