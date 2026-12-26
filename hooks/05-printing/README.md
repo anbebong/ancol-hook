@@ -15,11 +15,13 @@ thay vì chỉ tin tên job in.
 - **Chặn in** tại `StartDocW` nếu **một trong hai** điều kiện đúng:
   1. Tên tài liệu (`DOCINFOW.lpszDocName`) chứa từ khóa cấm (hiện là `"anpt"`, không phân
      biệt hoa/thường) — giữ lại để tương thích ngược.
-  2. **Process đang có 1 file nằm trong khu vực bảo vệ đang mở** — khu vực bảo vệ là đúng
-     file `anpt.txt` nằm cùng thư mục với `hookdll.dll`, **hoặc bất kỳ file nào khác nằm
-     trong cùng thư mục đó**. Đây là cách xác định đáng tin cậy hơn nhiều vì dựa theo
-     **đường dẫn thật trên đĩa** (qua `GetFinalPathNameByHandleW` trên handle vừa mở
-     thành công), không phải chuỗi tên job app tự khai báo.
+  2. **Process này ĐÃ TỪNG mở 1 file nằm trong khu vực bảo vệ** (bất kỳ lúc nào từ khi
+     process khởi chạy, **không nhất thiết đang mở ngay lúc in** — xem phần "bug thực
+     nghiệm" số 3 dưới) — khu vực bảo vệ là đúng file `anpt.txt` nằm cùng thư mục với
+     `hookdll.dll`, **hoặc bất kỳ file nào khác nằm trong cùng thư mục đó**. Đây là cách
+     xác định đáng tin cậy hơn nhiều vì dựa theo **đường dẫn thật trên đĩa** (qua
+     `GetFinalPathNameByHandleW` trên handle vừa mở thành công), không phải chuỗi tên job
+     app tự khai báo.
 - Job bị chặn chưa từng tới spooler thật, chưa in trang nào. Các lệnh `EndPage`/`EndDoc`/
   `AbortDoc` gọi sau đó trên job đã bị chặn sẽ không gọi hàm GDI thật (tra theo `HDC` trong
   `g_blockedHdc`).
@@ -60,6 +62,26 @@ dẫn thật trên đĩa. Khi `StartDocW` được gọi, tra danh sách này th
    thành công** — OS tự trả về đường dẫn chuẩn tuyệt đối nếu đây là file thật trên hệ thống
    tập tin, và tự thất bại (bỏ qua) với các object không phải file (device, pipe...) mà
    không cần tự đoán định dạng.
+3. **Chỉ kiểm tra "đang mở NGAY LÚC in" không bắt được app thật (WordPad/Word).** Phát
+   hiện khi test thật trên máy ảo với WordPad: file cấm được mở, nằm trong log là "đang
+   theo dõi", nhưng **chỉ vài ms sau đã bị "ngừng theo dõi" (đóng handle)** — WordPad đọc
+   hết nội dung file vào bộ nhớ riêng của nó rồi đóng handle ngay, **không giữ mở trong
+   lúc in** (người dùng có thể bấm in rất lâu sau đó, từ bản sao trong bộ nhớ, không đụng
+   gì tới file trên đĩa nữa). Cách cũ (chỉ xét "đang mở NGAY lúc gọi `StartDocW`") coi đây
+   là "không có file cấm nào mở" → **không chặn được** dù file cấm rõ ràng đã được app
+   load vào bộ nhớ. Đây không phải lỗi vặt mà là sai tầng kiểm tra: `printtest.exe` demo
+   (giữ handle mở xuyên suốt khi in) không phản ánh đúng hành vi app thật. Sửa: đổi "đang
+   mở NGAY lúc in" thành "**đã từng mở QUA** bất kỳ lúc nào kể từ khi process khởi chạy"
+   (`g_everOpenedForbidden`, không bao giờ reset cho tới khi process thoát) — một khi đã
+   mở file cấm 1 lần, mọi lần in sau trong cùng process đều bị chặn, bất kể handle còn mở
+   hay đã đóng từ lâu.
+4. **Tác dụng phụ của bug #3: tự "nhiễm" vĩnh viễn vì chính file log của DLL.** Sau khi
+   sửa #3 thành "nhớ mãi mãi", phát hiện ngay lỗi mới: `hook_log.txt` (file log của chính
+   `hookdll.dll`) nằm **ngay trong** thư mục đang được bảo vệ (`DIR:`) — chỉ cần DLL tự
+   ghi log 1 dòng (qua `_wfopen` → `CreateFileW` → `NtCreateFile`, đi qua đúng hook này)
+   là process đã bị đánh dấu "từng mở file cấm" **mãi mãi**, chặn nhầm **mọi** lần in sau
+   dù không hề đụng tới file người dùng nào. Sửa: loại trừ thẳng đường dẫn file log của
+   chính nó (`g_logPath`) khỏi việc theo dõi.
 
 ## Build
 
@@ -71,10 +93,13 @@ Ra `bin\hookdll.dll` và `bin\printtest.exe`.
 
 ## Test với app demo (`printtest.exe`)
 
-`printtest.exe [tenJob] [fileCanMo]` tự mở DC tới "Microsoft Print to PDF" và giả lập 1 lần
-in thật. Tham số thứ 2 (tùy chọn) là đường dẫn 1 file sẽ được mở và **giữ handle mở trong
-lúc in** — mô phỏng tình huống "app đang có file này mở rồi mới bấm in", để test đường
-chặn theo file thật (không phụ thuộc tên job).
+`printtest.exe [tenJob] [fileCanMo] [closebefore]` tự mở DC tới "Microsoft Print to PDF" và
+giả lập 1 lần in thật. Tham số thứ 2 (tùy chọn) là đường dẫn 1 file sẽ được mở. Mặc định
+file này được **giữ handle mở trong lúc in** (mô phỏng tình huống "app đang có file này mở
+rồi mới bấm in"). Thêm tham số thứ 3 `closebefore` để **đóng handle NGAY sau khi mở** (trước
+khi in) — mô phỏng đúng hành vi WordPad/Word thật (đọc nội dung vào bộ nhớ rồi đóng file,
+in sau đó từ bộ nhớ) — cả 2 cách đều phải bị chặn nếu file là file cấm (xem bug thực nghiệm
+#3 ở trên).
 
 ```powershell
 cd bin

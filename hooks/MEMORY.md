@@ -99,6 +99,22 @@ chạy được ngay, không bắt buộc phải tạo file). Xem `hooks/common/
 `01-file-open`, `02-copy-saveas`, `06-delete-rename` **chưa chuyển sang dùng module
 này** — vẫn hardcode `kBlockedKeyword = L"anpt"` trực tiếp trong source, còn để làm sau.
 
+## "Đang mở file cấm NGAY LÚC làm hành động X" là phép kiểm tra sai với app thật
+
+Test trên VM với WordPad thật (05-printing) cho thấy: WordPad mở file, đọc hết nội dung
+vào bộ nhớ riêng, rồi **đóng handle chỉ vài ms sau** — không giữ mở trong lúc người dùng
+bấm in về sau. Nếu hook chỉ kiểm tra "process có đang giữ handle mở file cấm NGAY lúc
+này" thì hầu như không bao giờ bắt được app thật (chỉ đúng với tool demo tự giữ handle
+mở xuyên suốt). Bài học: khi muốn biết "process này có từng tiếp xúc nội dung cấm
+không", phải nhớ **theo process, không theo handle còn sống hay không** — một khi đã mở
+qua 1 lần, coi process đó "có nhiễm" cho tới khi thoát, không gỡ trạng thái khi
+`CloseHandle`.
+
+Hệ quả cần để ý khi làm theo cách này: nếu hook ghi log vào 1 file nằm **trong chính khu
+vực đang bảo vệ**, DLL sẽ tự "nhiễm" chính nó ngay từ dòng log đầu tiên, chặn nhầm mọi
+thứ sau đó. Phải loại trừ tường minh đường dẫn file log của chính DLL khỏi mọi phép so
+khớp "file cấm".
+
 ## Khi test rồi muốn build lại: nhớ đóng process đang giữ DLL
 
 `build.ps1` sẽ báo `LINK : fatal error LNK1104: cannot open file 'hookdll.dll'` nếu còn

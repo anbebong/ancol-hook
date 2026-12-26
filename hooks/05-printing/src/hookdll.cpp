@@ -110,17 +110,42 @@ static TrackedHandle g_tracked[64];
 static int g_trackedCount = 0;
 static CRITICAL_SECTION g_trackCs;
 
+// Da tung mo QUA it nhat 1 file cam trong process nay chua - KHONG xoa khi dong handle
+// (khac voi g_tracked o tren, chi theo doi handle DANG mo). Ly do: da phat hien bang
+// thuc nghiem (WordPad that) rang app THAT thuong mo file, doc het noi dung vao bo nho,
+// roi DONG HANDLE NGAY (vai chuc ms sau) - noi dung van con trong bo nho app, co the in
+// ra bat ky luc nao sau do, kha nang lau sau moi bam in. Neu chi kiem tra "dang mo NGAY
+// LUC in" (cach cu, dung g_tracked/g_trackedCount) thi gan nhu khong bao gio bat duoc
+// app that (handle da dong tu lau) - chi dung voi printtest.exe demo vi no co tinh giu
+// handle mo xuyen suot. Co che moi: 1 khi da mo QUA file cam, process nay bi coi la "co
+// nhiem" MAI MAI (cho den khi thoat) - moi lan in sau deu bi chan, bat ke handle con mo
+// hay khong.
+static bool g_everOpenedForbidden = false;
+static wchar_t g_everOpenedForbiddenPath[MAX_PATH] = {0};
+
 static void TrackIfForbidden(HANDLE h, const wchar_t* fullPath)
 {
     if (h == INVALID_HANDLE_VALUE || h == nullptr || !fullPath) return;
     wchar_t normalized[MAX_PATH];
     if (!dlp::IsForbiddenPath(g_cfg, fullPath, normalized, _countof(normalized))) return;
 
+    // Loai tru file log CUA CHINH hookdll.dll: no thuong nam trong chinh thu muc duoc
+    // bao ve (DIR:), nen moi lan DLL tu ghi log (LogLine mo hook_log.txt qua _wfopen ->
+    // CreateFileW -> NtCreateFile, cung di qua hook nay) se tu "nhiem" process MAI MAI
+    // (xem g_everOpenedForbidden), gay CHAN NHAM moi lan in sau du khong he dung toi file
+    // cam that nao. Phat hien qua thuc nghiem: process khong mo gi ca van bi chan vi
+    // chinh no ghi log.
+    if (_wcsicmp(normalized, g_logPath) == 0) return;
+
     EnterCriticalSection(&g_trackCs);
     if (g_trackedCount < _countof(g_tracked)) {
         g_tracked[g_trackedCount].h = h;
         wcsncpy_s(g_tracked[g_trackedCount].path, normalized, MAX_PATH - 1);
         g_trackedCount++;
+    }
+    if (!g_everOpenedForbidden) {
+        g_everOpenedForbidden = true;
+        wcsncpy_s(g_everOpenedForbiddenPath, normalized, MAX_PATH - 1);
     }
     LeaveCriticalSection(&g_trackCs);
     LogLine(L"Theo doi file cam dang mo (cho kiem tra luc in): \"%s\" handle=%p pid=%lu\n",
@@ -142,13 +167,13 @@ static void UntrackHandle(HANDLE h)
     LeaveCriticalSection(&g_trackCs);
 }
 
-// Co it nhat 1 file cam dang mo trong process nay khong - tra ve duong dan dau tien
-// tim thay (de log) qua outPath neu khac null.
+// Process nay DA TUNG mo file cam (bat ke hien con mo hay da dong tu lau) khong - xem
+// ghi chu o g_everOpenedForbidden. Tra ve duong dan (de log) qua outPath neu khac null.
 static bool ProcessHasForbiddenFileOpen(wchar_t* outPath, size_t outPathCch)
 {
     EnterCriticalSection(&g_trackCs);
-    bool found = g_trackedCount > 0;
-    if (found && outPath) wcsncpy_s(outPath, outPathCch, g_tracked[0].path, outPathCch - 1);
+    bool found = g_everOpenedForbidden;
+    if (found && outPath) wcsncpy_s(outPath, outPathCch, g_everOpenedForbiddenPath, outPathCch - 1);
     LeaveCriticalSection(&g_trackCs);
     return found;
 }
