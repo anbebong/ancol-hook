@@ -39,6 +39,15 @@ extern "C" __declspec(dllexport) void DummyExport() {}
 static CRITICAL_SECTION g_cs;
 static __declspec(thread) bool t_inLog = false;
 static wchar_t g_logPath[MAX_PATH] = {0};
+static wchar_t g_processName[MAX_PATH] = {0}; // ten file .exe cua process bi inject, vd "WINWORD.EXE"
+
+static void InitProcessName()
+{
+    wchar_t exePath[MAX_PATH];
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    const wchar_t* base = wcsrchr(exePath, L'\\');
+    wcscpy_s(g_processName, base ? base + 1 : exePath);
+}
 
 // Cau hinh file/thu muc/tu khoa can bao ve - doc tu "dlp_config.txt" (cung thu muc voi
 // hookdll.dll, xem hooks/common/dlp_config.h). Neu khong co file cau hinh (chua tao,
@@ -81,7 +90,10 @@ static void LogLine(const wchar_t* fmt, ...)
     FILE* f = _wfopen(g_logPath, L"a");
     if (f) {
         SYSTEMTIME st; GetLocalTime(&st);
-        fwprintf(f, L"[%02d:%02d:%02d.%03d] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+        // Ghi them ten process (vd "WINWORD.EXE") truoc pid - chi co pid thi khong biet
+        // dong log nay la cua app nao khi may dang chay nhieu process cung luc.
+        fwprintf(f, L"[%02d:%02d:%02d.%03d] [%s] ", st.wHour, st.wMinute, st.wSecond,
+                 st.wMilliseconds, g_processName[0] ? g_processName : L"?");
         va_list args;
         va_start(args, fmt);
         vfwprintf(f, fmt, args);
@@ -371,6 +383,7 @@ int WINAPI DetourAbortDoc(HDC hdc)
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
 {
     if (reason == DLL_PROCESS_ATTACH) {
+        InitProcessName();
         InitPaths(hModule);
         SymInitialize(GetCurrentProcess(), NULL, TRUE);
         InitializeCriticalSection(&g_cs);
