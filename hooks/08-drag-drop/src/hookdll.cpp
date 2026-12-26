@@ -52,6 +52,7 @@
 #include <locale.h>
 #include <vector>
 #include <string>
+#include "../../common/dlp_config.h"
 #pragma comment(lib, "ole32.lib")
 
 extern "C" __declspec(dllexport) void DummyExport() {}
@@ -60,17 +61,30 @@ static CRITICAL_SECTION g_cs;
 static __declspec(thread) bool t_inLog = false;
 static wchar_t g_logPath[MAX_PATH] = {0};
 
+// Cau hinh ten file can bao ve - doc tu "dlp_config.txt" (cung thu muc voi hookdll.dll,
+// xem hooks/common/dlp_config.h, rule FILENAME:). Neu khong co file cau hinh, fallback
+// ve danh sach mac dinh CU (giu hanh vi cu, van chay duoc ngay ca khi chua cau hinh gi).
+static dlp::Config g_cfg;
+
 static void InitLogPath(HMODULE hModule)
 {
     wchar_t dllPath[MAX_PATH];
     GetModuleFileNameW(hModule, dllPath, MAX_PATH);
     wchar_t* lastSlash = wcsrchr(dllPath, L'\\');
-    if (lastSlash) {
-        size_t dirLen = lastSlash - dllPath + 1;
-        wcsncpy_s(g_logPath, MAX_PATH, dllPath, dirLen);
-        wcscat_s(g_logPath, MAX_PATH, L"hook_log.txt");
-    } else {
+    if (!lastSlash) {
         wcscpy_s(g_logPath, MAX_PATH, L"hook_log.txt");
+        return;
+    }
+
+    wchar_t dllDir[MAX_PATH];
+    size_t dirLen = lastSlash - dllPath + 1;
+    wcsncpy_s(dllDir, MAX_PATH, dllPath, dirLen);
+    wcsncpy_s(g_logPath, MAX_PATH, dllPath, dirLen);
+    wcscat_s(g_logPath, MAX_PATH, L"hook_log.txt");
+
+    if (!dlp::LoadConfig(dllDir, g_cfg)) {
+        g_cfg.filenames.push_back(L"anpt.txt");
+        g_cfg.filenames.push_back(L"confidential.docx");
     }
 }
 
@@ -93,12 +107,11 @@ static void LogLine(const wchar_t* fmt, ...)
     t_inLog = false;
 }
 
-// Ten file (khong phan biet hoa/thuong, so sanh theo basename) bi cam KEO-THA vao app.
+// Ten file (khong phan biet hoa/thuong, so sanh theo basename) bi cam KEO-THA vao app -
+// doc tu g_cfg (xem InitLogPath), dung thang dlp::MatchesForbiddenFileName.
 static bool IsForbiddenFileName(const wchar_t* fileName)
 {
-    static const wchar_t* kForbidden[] = { L"anpt.txt", L"confidential.docx" };
-    for (auto f : kForbidden) if (_wcsicmp(fileName, f) == 0) return true;
-    return false;
+    return dlp::MatchesForbiddenFileName(g_cfg, fileName);
 }
 
 // Con tro ham goc cua DragQueryFileW (Detours cap nhat thanh trampoline sau khi attach o

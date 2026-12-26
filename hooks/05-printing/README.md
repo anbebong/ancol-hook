@@ -1,5 +1,9 @@
 # 05-printing
 
+> Danh sách file/thư mục/từ khóa bảo vệ giờ đọc được từ file cấu hình
+> (`bin\dlp_config.txt`) thay vì hardcode — xem `hooks/common/README.md`. Không tạo file
+> này thì dùng mặc định cũ (từ khóa `"anpt"`, file `anpt.txt` + thư mục chứa nó).
+
 Hook 4 hàm GDI in ấn (`StartDocW`, `EndPage`, `EndDoc`, `AbortDoc`) — điểm vào chuẩn mọi app
 dùng khi gọi lệnh in, bất kể in ra máy in thật hay máy in ảo (PDF/XPS). Kết hợp thêm hook mở
 file (`CreateFileW`/`NtCreateFile`, giống `01-file-open`) để biết **đúng file thật đang mở**

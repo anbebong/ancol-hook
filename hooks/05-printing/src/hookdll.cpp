@@ -23,6 +23,7 @@
 #include <cstdarg>
 #include <locale.h>
 #include <dbghelp.h>
+#include "../../common/dlp_config.h"
 #pragma comment(lib, "dbghelp.lib")
 #pragma comment(lib, "ntdll.lib")
 
@@ -39,28 +40,36 @@ static CRITICAL_SECTION g_cs;
 static __declspec(thread) bool t_inLog = false;
 static wchar_t g_logPath[MAX_PATH] = {0};
 
-// File/thu muc duoc bao ve, xac dinh theo VI TRI THAT TREN DIA - khong con so khop
-// theo tu khoa trong ten file nua. g_protectedFile la duong dan day du toi anpt.txt
-// (cung thu muc voi hookdll.dll - noi file test nay dang nam that su); g_protectedDir
-// la thu muc chua no (co dau \ cuoi) - BAT KY file nao trong thu muc nay cung bi chan,
-// khong rieng anpt.txt.
-static wchar_t g_protectedFile[MAX_PATH] = {0};
-static wchar_t g_protectedDir[MAX_PATH] = {0};
+// Cau hinh file/thu muc/tu khoa can bao ve - doc tu "dlp_config.txt" (cung thu muc voi
+// hookdll.dll, xem hooks/common/dlp_config.h). Neu khong co file cau hinh (chua tao,
+// hoac rong), fallback ve mac dinh CU (giu hanh vi cu, de vi du nay van chay duoc ngay
+// ca khi chua cau hinh gi): tu khoa "anpt" cho ten job, va file "anpt.txt" + ca thu muc
+// chua hookdll.dll cho duong dan that.
+static dlp::Config g_cfg;
 
 static void InitPaths(HMODULE hModule)
 {
     wchar_t dllPath[MAX_PATH];
     GetModuleFileNameW(hModule, dllPath, MAX_PATH);
     wchar_t* lastSlash = wcsrchr(dllPath, L'\\');
-    if (lastSlash) {
-        size_t dirLen = lastSlash - dllPath + 1;
-        wcsncpy_s(g_logPath, MAX_PATH, dllPath, dirLen);
-        wcscat_s(g_logPath, MAX_PATH, L"hook_log.txt");
-        wcsncpy_s(g_protectedDir, MAX_PATH, dllPath, dirLen);
-        wcsncpy_s(g_protectedFile, MAX_PATH, dllPath, dirLen);
-        wcscat_s(g_protectedFile, MAX_PATH, L"anpt.txt");
-    } else {
+    if (!lastSlash) {
         wcscpy_s(g_logPath, MAX_PATH, L"hook_log.txt");
+        return;
+    }
+
+    wchar_t dllDir[MAX_PATH];
+    size_t dirLen = lastSlash - dllPath + 1;
+    wcsncpy_s(dllDir, MAX_PATH, dllPath, dirLen);
+    wcsncpy_s(g_logPath, MAX_PATH, dllPath, dirLen);
+    wcscat_s(g_logPath, MAX_PATH, L"hook_log.txt");
+
+    if (!dlp::LoadConfig(dllDir, g_cfg)) {
+        g_cfg.keywords.push_back(L"anpt");
+        wchar_t defaultFile[MAX_PATH];
+        wcscpy_s(defaultFile, dllDir);
+        wcscat_s(defaultFile, L"anpt.txt");
+        g_cfg.files.push_back(defaultFile);
+        g_cfg.dirs.push_back(dllDir);
     }
 }
 
@@ -88,49 +97,9 @@ static int   (WINAPI *TrueEndPage)(HDC) = EndPage;
 static int   (WINAPI *TrueEndDoc)(HDC) = EndDoc;
 static int   (WINAPI *TrueAbortDoc)(HDC) = AbortDoc;
 
-static const wchar_t* kBlockedKeyword = L"anpt"; // chan in neu ten tai lieu HOAC ten file chua tu khoa nay
-
-static bool ContainsCaseInsensitive(const wchar_t* haystack, const wchar_t* needle)
-{
-    if (!haystack || !needle) return false;
-    size_t hLen = wcslen(haystack), nLen = wcslen(needle);
-    if (nLen == 0 || nLen > hLen) return false;
-    for (size_t i = 0; i <= hLen - nLen; i++) {
-        size_t j = 0;
-        for (; j < nLen; j++) if (towlower(haystack[i + j]) != towlower(needle[j])) break;
-        if (j == nLen) return true;
-    }
-    return false;
-}
-
-// Chuan hoa duong dan ve dang tuyet doi de so sanh - xu ly ca duong dan NT kieu
-// "\??\C:\..." ma ObjectAttributes->ObjectName cua NtCreateFile tra ve (khong phai
-// duong dan Win32 binh thuong, GetFullPathNameW se hieu sai neu khong bo tien to nay
-// truoc). Tra ve true va ghi vao outNormalized neu chuyen doi thanh cong.
-static bool NormalizeAbsolutePath(const wchar_t* rawPath, wchar_t* outNormalized, size_t outCch)
-{
-    if (!rawPath || !rawPath[0]) return false;
-    const wchar_t* p = rawPath;
-    if (wcsncmp(p, L"\\??\\", 4) == 0) p += 4;
-    else if (wcsncmp(p, L"\\\\?\\", 4) == 0) p += 4;
-
-    wchar_t full[MAX_PATH];
-    DWORD n = GetFullPathNameW(p, MAX_PATH, full, nullptr);
-    if (n == 0 || n >= MAX_PATH) return false;
-    wcsncpy_s(outNormalized, outCch, full, outCch - 1);
-    return true;
-}
-
-// File cam duoc xac dinh theo VI TRI THAT (g_protectedFile/g_protectedDir, xem InitPaths),
-// khong con so khop theo tu khoa trong ten nua: chan dung file anpt.txt hien tai, HOAC
-// bat ky file nao nam trong cung thu muc chua no.
-static bool IsForbiddenPath(const wchar_t* rawPath, wchar_t* outNormalized, size_t outCch)
-{
-    if (!NormalizeAbsolutePath(rawPath, outNormalized, outCch)) return false;
-    if (_wcsicmp(outNormalized, g_protectedFile) == 0) return true;
-    size_t dirLen = wcslen(g_protectedDir);
-    return _wcsnicmp(outNormalized, g_protectedDir, dirLen) == 0;
-}
+// ContainsCaseInsensitive / NormalizeAbsolutePath / kiem tra duong dan cam: dung thang
+// cac ham trong namespace dlp (hooks/common/dlp_config.h), doc tu g_cfg - khong tu dinh
+// nghia lai o day nua.
 
 // --- Theo doi file cam dang mo trong CHINH process nay (dua theo VI TRI THAT tren
 // dia, qua CreateFileW/NtCreateFile), de StartDocW kiem tra duoc "co file cam dang mo
@@ -145,7 +114,7 @@ static void TrackIfForbidden(HANDLE h, const wchar_t* fullPath)
 {
     if (h == INVALID_HANDLE_VALUE || h == nullptr || !fullPath) return;
     wchar_t normalized[MAX_PATH];
-    if (!IsForbiddenPath(fullPath, normalized, _countof(normalized))) return;
+    if (!dlp::IsForbiddenPath(g_cfg, fullPath, normalized, _countof(normalized))) return;
 
     EnterCriticalSection(&g_trackCs);
     if (g_trackedCount < _countof(g_tracked)) {
@@ -284,9 +253,9 @@ int WINAPI DetourStartDocW(HDC hdc, const DOCINFOW* lpdi)
     wchar_t forbiddenPath[MAX_PATH] = L"";
     bool hasForbiddenOpen = ProcessHasForbiddenFileOpen(forbiddenPath, _countof(forbiddenPath));
 
-    if (ContainsCaseInsensitive(docName, kBlockedKeyword)) {
-        LogLine(L"BLOCKED StartDocW - ten tai lieu chua tu khoa cam \"%s\": \"%s\" pid=%lu\n",
-                 kBlockedKeyword, docName, GetCurrentProcessId());
+    if (dlp::ContainsForbiddenKeyword(g_cfg, docName)) {
+        LogLine(L"BLOCKED StartDocW - ten tai lieu chua tu khoa cam: \"%s\" pid=%lu\n",
+                 docName, GetCurrentProcessId());
         MarkBlocked(hdc);
         SetLastError(ERROR_ACCESS_DENIED);
         return 0; // <=0 bao hieu loi, spooler huy job ngay, chua ghi trang nao
@@ -393,8 +362,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         DetourAttach(&(PVOID&)TrueNtCreateFile, DetourNtCreateFile);
         DetourAttach(&(PVOID&)TrueCloseHandle, DetourCloseHandle);
         DetourTransactionCommit();
-        LogLine(L"=== attached, pid=%lu === file bao ve: \"%s\", thu muc bao ve: \"%s\"\n",
-                 GetCurrentProcessId(), g_protectedFile, g_protectedDir);
+        LogLine(L"=== attached, pid=%lu === cau hinh: %zu keyword, %zu file, %zu thu muc\n",
+                 GetCurrentProcessId(), g_cfg.keywords.size(), g_cfg.files.size(), g_cfg.dirs.size());
     } else if (reason == DLL_PROCESS_DETACH) {
         DetourTransactionBegin();
         DetourUpdateThread(GetCurrentThread());

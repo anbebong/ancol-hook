@@ -88,6 +88,17 @@ thực tế ở `08-drag-drop`: hàm `DataObjectHasForbiddenFile()` dùng chung 
 `DetourAttach`) trong code nội bộ, không gọi thẳng tên hàm công khai — kể cả khi gọi từ
 chính file `hookdll.cpp` đó.
 
+## Cấu hình (từ khóa/file/thư mục cấm) giờ đọc được từ file, không bắt buộc hardcode nữa
+
+`hooks/common/dlp_config.h` (header-only, `#include` thẳng vào `hookdll.cpp`) đọc file
+`dlp_config.txt` cạnh `hookdll.dll` để biết danh sách bảo vệ, thay vì hardcode
+`kBlockedKeyword`/`kForbidden[]` trong source. Đã wire vào `05-printing` và
+`08-drag-drop`; nếu không có file cấu hình thì tự fallback về giá trị mặc định cũ (vẫn
+chạy được ngay, không bắt buộc phải tạo file). Xem `hooks/common/README.md`.
+
+`01-file-open`, `02-copy-saveas`, `06-delete-rename` **chưa chuyển sang dùng module
+này** — vẫn hardcode `kBlockedKeyword = L"anpt"` trực tiếp trong source, còn để làm sau.
+
 ## Khi test rồi muốn build lại: nhớ đóng process đang giữ DLL
 
 `build.ps1` sẽ báo `LINK : fatal error LNK1104: cannot open file 'hookdll.dll'` nếu còn

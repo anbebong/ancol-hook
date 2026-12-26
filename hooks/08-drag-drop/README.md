@@ -1,5 +1,9 @@
 # 08-drag-drop
 
+> Danh sách tên file bị cấm giờ đọc được từ file cấu hình (`bin\dlp_config.txt`, rule
+> `FILENAME:`) thay vì hardcode — xem `hooks/common/README.md`. Không tạo file này thì
+> dùng mặc định cũ (`anpt.txt`, `confidential.docx`).
+
 Chặn thao tác kéo-thả (drag & drop) file cấm, ở **cả 2 chiều**:
 
 - **Phía nhận** — ngăn 1 app (vd Notepad++) nhận/mở file cấm khi bị kéo-thả **vào** cửa sổ
