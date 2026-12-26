@@ -1,15 +1,61 @@
 # 05-printing
 
 Hook 4 hàm GDI in ấn (`StartDocW`, `EndPage`, `EndDoc`, `AbortDoc`) — điểm vào chuẩn mọi app
-dùng khi gọi lệnh in, bất kể in ra máy in thật hay máy in ảo (PDF/XPS).
+dùng khi gọi lệnh in, bất kể in ra máy in thật hay máy in ảo (PDF/XPS). Kết hợp thêm hook mở
+file (`CreateFileW`/`NtCreateFile`, giống `01-file-open`) để biết **đúng file thật đang mở**
+thay vì chỉ tin tên job in.
 
 ## Hành vi
 
 - Log mọi lệnh in (tên tài liệu, jobId, pid) vào `bin\hook_log.txt`.
-- **Chặn in** nếu tên tài liệu (`DOCINFOW.lpszDocName`) chứa từ khóa cấm (hiện là `"anpt"`,
-  so khớp không phân biệt hoa/thường) — chặn ngay tại `StartDocW`, job chưa từng tới spooler
-  thật, chưa in trang nào. Các lệnh `EndPage`/`EndDoc`/`AbortDoc` gọi sau đó trên job đã bị
-  chặn sẽ không gọi hàm GDI thật (tra theo `HDC` trong `g_blockedHdc`).
+- **Chặn in** tại `StartDocW` nếu **một trong hai** điều kiện đúng:
+  1. Tên tài liệu (`DOCINFOW.lpszDocName`) chứa từ khóa cấm (hiện là `"anpt"`, không phân
+     biệt hoa/thường) — giữ lại để tương thích ngược.
+  2. **Process đang có 1 file nằm trong khu vực bảo vệ đang mở** — khu vực bảo vệ là đúng
+     file `anpt.txt` nằm cùng thư mục với `hookdll.dll`, **hoặc bất kỳ file nào khác nằm
+     trong cùng thư mục đó**. Đây là cách xác định đáng tin cậy hơn nhiều vì dựa theo
+     **đường dẫn thật trên đĩa** (qua `GetFinalPathNameByHandleW` trên handle vừa mở
+     thành công), không phải chuỗi tên job app tự khai báo.
+- Job bị chặn chưa từng tới spooler thật, chưa in trang nào. Các lệnh `EndPage`/`EndDoc`/
+  `AbortDoc` gọi sau đó trên job đã bị chặn sẽ không gọi hàm GDI thật (tra theo `HDC` trong
+  `g_blockedHdc`).
+
+## Vì sao kết hợp thêm hook mở file — tên job in không đáng tin
+
+Bản đầu tiên của ví dụ này chỉ chặn dựa vào `DOCINFOW.lpszDocName`. Đây là **thông tin
+không đáng tin**: nó không phải đường dẫn file thật, chỉ là chuỗi hiển thị app tự đặt (tên
+tài liệu/tên cửa sổ với Word, `document.title` với Chrome...) — **đổi tên file** hoặc **mở
+bằng app khác** là né được ngay, dù nội dung file cấm không hề thay đổi.
+
+Hook ở tầng GDI (`StartDocW`) vẫn **đúng chỗ, phải giữ nguyên** — không chuyển xuống
+`spoolsv.exe` (điểm hợp lưu chung thấp hơn), vì làm vậy sẽ **mất ngữ cảnh "đây là file nào"**
+(dữ liệu lúc đó đã bị đóng gói thành job in, không còn biết file nguồn thật sự là gì) — đúng
+bài học đã ghi ở `hooks/README.md` phần "tìm điểm hợp lưu thật". Việc cần sửa là **nguồn
+thông tin xác định file**, không phải tầng hook.
+
+Giải pháp: hook thêm `NtCreateFile` **ngay trong cùng process đang bị inject** để tự theo
+dõi "process này hiện đang có file nào (nằm trong khu vực bảo vệ) đang mở" — dựa theo đường
+dẫn thật trên đĩa. Khi `StartDocW` được gọi, tra danh sách này thay vì chỉ tin tên job.
+
+## Hai bug thực nghiệm đã gặp và cách sửa (khi vừa ghép 2 hook với nhau)
+
+1. **Theo dõi trùng 2 lần cho cùng 1 handle.** `CreateFileW` nội bộ luôn gọi qua
+   `NtCreateFile` (đã xác nhận ở `01-file-open`). Hook cả hai và tự ghi nhận "file đang mở"
+   ở **cả hai nơi** cho cùng 1 lần mở file → bị ghi nhận trùng 2 bản ghi cho 1 handle, trong
+   khi `CloseHandle` chỉ gỡ 1 bản ghi → còn sót 1 bản ghi "ma" vĩnh viễn, gây **chặn nhầm**
+   các lần in sau dù file đã đóng thật. Sửa: chỉ theo dõi tại `NtCreateFile` (điểm hợp lưu
+   chung), bỏ theo dõi trùng ở `CreateFileW`.
+2. **Tự suy luận đường dẫn tuyệt đối từ `ObjectAttributes->ObjectName` bị sai.** Lần đầu
+   tự ghép `ObjectName` (chuỗi NT, có thể là đường dẫn đầy đủ `"\??\C:\..."` hoặc tên
+   **tương đối** so với một `RootDirectory` handle khác) rồi đưa thẳng vào
+   `GetFullPathNameW`. Hook quan sát bắt được: mở các object nội bộ hệ thống như
+   `"MountPointManager"` (tên tương đối so với một thư mục object khác, không phải thư mục
+   làm việc của process) bị hiểu **nhầm** thành file nằm ngay trong thư mục bảo vệ (trùng
+   với thư mục làm việc hiện tại) → gây chặn nhầm. Sửa: bỏ hẳn việc tự suy luận từ
+   `ObjectName`, thay bằng gọi `GetFinalPathNameByHandleW` trên **chính handle vừa mở
+   thành công** — OS tự trả về đường dẫn chuẩn tuyệt đối nếu đây là file thật trên hệ thống
+   tập tin, và tự thất bại (bỏ qua) với các object không phải file (device, pipe...) mà
+   không cần tự đoán định dạng.
 
 ## Build
 
@@ -21,12 +67,24 @@ Ra `bin\hookdll.dll` và `bin\printtest.exe`.
 
 ## Test với app demo (`printtest.exe`)
 
-`printtest.exe` tự mở DC tới "Microsoft Print to PDF" và giả lập 1 lần in thật.
+`printtest.exe [tenJob] [fileCanMo]` tự mở DC tới "Microsoft Print to PDF" và giả lập 1 lần
+in thật. Tham số thứ 2 (tùy chọn) là đường dẫn 1 file sẽ được mở và **giữ handle mở trong
+lúc in** — mô phỏng tình huống "app đang có file này mở rồi mới bấm in", để test đường
+chặn theo file thật (không phụ thuộc tên job).
 
 ```powershell
 cd bin
-..\..\..\Detours\bin.X64\withdll.exe /d:hookdll.dll printtest.exe "BaoCaoThang"      # in bình thường
-..\..\..\Detours\bin.X64\withdll.exe /d:hookdll.dll printtest.exe "Du_lieu_anpt_mat"  # bị chặn
+
+# Tên job chứa tu khoa cam (hanh vi cu, van giu)
+..\..\..\Detours\bin.X64\withdll.exe /d:hookdll.dll printtest.exe "BaoCaoThang"       # in binh thuong
+..\..\..\Detours\bin.X64\withdll.exe /d:hookdll.dll printtest.exe "Du_lieu_anpt_mat"  # bi chan (ten job)
+
+# Chan theo FILE THAT dang mo, du ten job khong lien quan gi den tu khoa cam
+..\..\..\Detours\bin.X64\withdll.exe /d:hookdll.dll printtest.exe "BaoCaoThang_KhongLienQuan" anpt.txt         # bi chan (dung file bao ve)
+..\..\..\Detours\bin.X64\withdll.exe /d:hookdll.dll printtest.exe "BaoCaoThang_KhongLienQuan" mot_file_khac.txt # bi chan neu file nam CUNG thu muc voi anpt.txt
+
+# File ten co "anpt" nhung nam NGOAI thu muc bao ve -> khong bi chan (khong con so khop theo ten/tu khoa nua)
+..\..\..\Detours\bin.X64\withdll.exe /d:hookdll.dll printtest.exe "BaoCaoThang" "C:\mot\noi\khac\anpt_backup.txt"
 ```
 
 Kiểm tra `bin\hook_log.txt` và `bin\output.pdf` (chỉ sinh ra ở trường hợp không bị chặn).
@@ -55,13 +113,9 @@ tự gọi lại `EndDoc` lần 2 trên cùng `HDC` qua `GdiResetDCEMF` (để r
 Vì hook patch tại entry point công khai của `EndDoc`, lệnh gọi nội bộ đó cũng bị bắt lại. Xem
 `hooks/README.md` phần "Lưu ý khi hook các hàm mà hệ điều hành tự gọi lại đệ quy".
 
-Call stack xác nhận (capture bằng `CaptureStackBackTrace` + `SymFromAddr`):
+## Ghi chú: `output.pdf` cũng bị "theo dõi" trong log
 
-```
-EndDoc - GOI VAO (lan 1, tu app/chrome.dll)
-    #1 chrome.dll+...
-EndDoc - GOI VAO (lan 2, tu ben trong GDI)
-    #1 gdi32full.dll!GdiResetDCEMF+0x12a
-    #2 gdi32full.dll!GditPushCallerInfo+0x10c96
-    #3 hookdll.dll!DetourEndDoc+0x63   <- day la lenh goi TrueEndDoc() cua chinh minh
-```
+Vì file PDF kết quả được ghi ngay trong `bin\` — cùng thư mục bảo vệ với `anpt.txt` trong ví
+dụ này — nó cũng khớp luật "mọi file trong thư mục bảo vệ". Không ảnh hưởng gì (việc theo
+dõi xảy ra sau khi `StartDocW` đã cho job đi qua), chỉ là log thừa cần biết để không nhầm là
+lỗi khi đọc `hook_log.txt`.
