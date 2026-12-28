@@ -24,8 +24,15 @@
 #include <locale.h>
 #include <dbghelp.h>
 #include "../../common/dlp_config.h"
-#pragma comment(lib, "dbghelp.lib")
 #pragma comment(lib, "ntdll.lib")
+// KHONG link tinh dbghelp.lib: da gap loi thuc nghiem khi inject vao WINWORD.EXE -
+// "entry point not found" vi Word mang theo 1 ban dbghelp.dll RIENG trong thu muc cai
+// Office (vd "...\Office16\dbghelp.dll", thieu ham can dung). Link tinh (import table)
+// khien Windows loader tim theo thu tu chuan - thu muc tien trinh chinh (Office16)
+// DUOC UU TIEN truoc System32 - nen nap NHAM ban Office cu/thieu ham, loi ngay tu luc
+// nap DLL, truoc ca khi DllMain chay. Sua bang cach tu LoadLibraryW ban System32 theo
+// DUONG DAN TUYET DOI (xem InitDbgHelp), roi GetProcAddress cac ham can, KHONG dung
+// import table nua.
 
 // NtCreateFile khong co trong winternl.h day du - tu khai bao prototype, giong 01-file-open.
 extern "C" NTSTATUS NTAPI NtCreateFile(
@@ -47,6 +54,27 @@ static void InitProcessName()
     GetModuleFileNameW(nullptr, exePath, MAX_PATH);
     const wchar_t* base = wcsrchr(exePath, L'\\');
     wcscpy_s(g_processName, base ? base + 1 : exePath);
+}
+
+// Con tro ham dbghelp.dll - nap dong tu System32 (xem InitDbgHelp), KHONG dung import
+// table/link tinh. Neu nap that bai, 2 con tro nay van la nullptr - LogCallStack kiem
+// tra null truoc khi goi, chi mat tinh nang in stack trace trong log, KHONG crash/loi
+// nap DLL nhu truoc.
+static BOOL (WINAPI *pSymInitialize)(HANDLE, PCSTR, BOOL) = nullptr;
+static BOOL (WINAPI *pSymFromAddr)(HANDLE, DWORD64, PDWORD64, PSYMBOL_INFO) = nullptr;
+
+static void InitDbgHelp()
+{
+    wchar_t sysDir[MAX_PATH];
+    if (GetSystemDirectoryW(sysDir, MAX_PATH) == 0) return;
+    wchar_t dbghelpPath[MAX_PATH];
+    swprintf_s(dbghelpPath, L"%s\\dbghelp.dll", sysDir);
+
+    HMODULE hDbgHelp = LoadLibraryW(dbghelpPath);
+    if (!hDbgHelp) return;
+    pSymInitialize = (decltype(pSymInitialize))GetProcAddress(hDbgHelp, "SymInitialize");
+    pSymFromAddr = (decltype(pSymFromAddr))GetProcAddress(hDbgHelp, "SymFromAddr");
+    if (pSymInitialize) pSymInitialize(GetCurrentProcess(), NULL, TRUE);
 }
 
 // Cau hinh file/thu muc/tu khoa can bao ve - doc tu "dlp_config.txt" (cung thu muc voi
@@ -346,7 +374,7 @@ static void LogCallStack()
         }
         wchar_t* base = wcsrchr(modName, L'\\');
         base = base ? base + 1 : modName;
-        if (SymFromAddr(proc, addr, &disp, sym)) {
+        if (pSymFromAddr && pSymFromAddr(proc, addr, &disp, sym)) {
             LogLine(L"    #%d %s!%hs+0x%llx\n", i, base, sym->Name, disp);
         } else {
             LogLine(L"    #%d %s+0x%p\n", i, base, (void*)addr);
@@ -385,7 +413,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
     if (reason == DLL_PROCESS_ATTACH) {
         InitProcessName();
         InitPaths(hModule);
-        SymInitialize(GetCurrentProcess(), NULL, TRUE);
+        InitDbgHelp();
         InitializeCriticalSection(&g_cs);
         InitializeCriticalSection(&g_blockCs);
         InitializeCriticalSection(&g_trackCs);

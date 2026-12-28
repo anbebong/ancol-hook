@@ -13,7 +13,7 @@ $hookSrc = Join-Path $here "src\hookdll.cpp"
 $testSrc = Join-Path $here "src\printtest.cpp"
 
 Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
-    "/LD /EHsc /I `"$detoursInc`" `"$hookSrc`" /link /LIBPATH:`"$detoursLib`" detours.lib gdi32.lib dbghelp.lib"
+    "/LD /EHsc /I `"$detoursInc`" `"$hookSrc`" /link /LIBPATH:`"$detoursLib`" detours.lib gdi32.lib"
 
 Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
     "/EHsc /I `"$detoursInc`" `"$testSrc`" /link gdi32.lib"

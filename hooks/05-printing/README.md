@@ -82,6 +82,16 @@ dẫn thật trên đĩa. Khi `StartDocW` được gọi, tra danh sách này th
    là process đã bị đánh dấu "từng mở file cấm" **mãi mãi**, chặn nhầm **mọi** lần in sau
    dù không hề đụng tới file người dùng nào. Sửa: loại trừ thẳng đường dẫn file log của
    chính nó (`g_logPath`) khỏi việc theo dõi.
+5. **Link tĩnh `dbghelp.lib` nạp nhầm bản của Office khi inject vào Word.** Inject vào
+   `WINWORD.EXE` báo lỗi `Entry Point Not Found` trong
+   `...\Office16\dbghelp.dll` — Word mang theo 1 bản `dbghelp.dll` **riêng** trong thư
+   mục cài Office (thiếu hàm cần dùng), và vì link tĩnh (import table) nên Windows loader
+   tìm theo thứ tự chuẩn: **thư mục tiến trình chính được ưu tiên trước System32** — nạp
+   nhầm bản Office ngay từ lúc nạp DLL, trước cả khi `DllMain` chạy, khiến Word không khởi
+   động được. Sửa: bỏ hẳn link tĩnh, tự `LoadLibraryW` đúng
+   `%SystemRoot%\System32\dbghelp.dll` theo đường dẫn tuyệt đối rồi `GetProcAddress` 2 hàm
+   cần dùng (`SymInitialize`, `SymFromAddr`) — không còn phụ thuộc thứ tự tìm kiếm DLL mặc
+   định của tiến trình đích.
 
 ## Build
 
@@ -89,7 +99,29 @@ dẫn thật trên đĩa. Khi `StartDocW` được gọi, tra danh sách này th
 .\build.ps1
 ```
 
-Ra `bin\hookdll.dll` và `bin\printtest.exe`.
+Ra `bin\hookdll.dll` và `bin\printtest.exe` (bản **64-bit**).
+
+### Bản 32-bit (x86) — cần khi inject vào app 32-bit (vd Word)
+
+Office — kể cả trên Windows 64-bit — **mặc định cài bản 32-bit** (kiểm tra: mở Word →
+File → Account → About Word, dòng đầu ghi `(32-bit)`/`(64-bit)`; hoặc Task Manager → tab
+Details, thấy `WINWORD.EXE *32` là bản 32-bit). **Không thể inject DLL 64-bit vào process
+32-bit** (và ngược lại) — kiến trúc phải khớp, cố làm vậy process đích sẽ lỗi/không khởi
+động được.
+
+```powershell
+.\build-x86.ps1
+```
+
+Ra `bin.X86\hookdll.dll`, `bin.X86\printtest.exe`, và copy sẵn `bin.X86\withdll.exe` (bản
+x86 — **khác** với `Detours\bin.X64\withdll.exe` dùng cho build 64-bit). Lần chạy đầu tiên
+sẽ tự build luôn Detours bản x86 (`detours.lib`, `withdll.exe`) bằng `nmake` nếu chưa có —
+Detours chỉ có sẵn bản x64 prebuilt trong submodule, không có bản x86.
+
+```powershell
+cd bin.X86
+.\withdll.exe /d:hookdll.dll "C:\Program Files (x86)\Microsoft Office\root\Office16\WINWORD.EXE"
+```
 
 ## Test với app demo (`printtest.exe`)
 

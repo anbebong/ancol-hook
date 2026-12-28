@@ -19,6 +19,24 @@ function Get-VcVars64Path {
     throw "Khong tim thay vcvars64.bat. Cai Visual Studio (C++ build tools) roi thu lai."
 }
 
+function Get-VcVars32Path {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($vsPath) {
+            $candidate = Join-Path $vsPath "VC\Auxiliary\Build\vcvars32.bat"
+            if (Test-Path $candidate) { return $candidate }
+        }
+    }
+    $fallbacks = @(
+        "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars32.bat",
+        "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2019\Community\VC\Auxiliary\Build\vcvars32.bat",
+        "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars32.bat"
+    )
+    foreach ($f in $fallbacks) { if (Test-Path $f) { return $f } }
+    throw "Khong tim thay vcvars32.bat. Cai Visual Studio (C++ build tools) roi thu lai."
+}
+
 function Get-DetoursRoot {
     # scripts/common.ps1 nam tai tools/scripts, Detours nam tai tools/Detours.
     return (Resolve-Path (Join-Path $PSScriptRoot "..\Detours")).Path
