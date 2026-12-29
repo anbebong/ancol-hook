@@ -68,11 +68,22 @@ HWND WINAPI DetourCreateWindowExW(
     // Chi ap dung cho top-level window (khong co parent) co ten - tranh spam
     // len cac control con (button, edit, ...) ma app tao rat nhieu.
     if (hwnd && hWndParent == NULL) {
+        // Uu tien WDA_EXCLUDEFROMCAPTURE (Windows 10 2004+): an khoi capture
+        // nhung van hien thi binh thuong o remote desktop/may chieu. Neu may
+        // chay ban Windows cu hon (API nay chua co, SetWindowDisplayAffinity
+        // tra loi ERROR_INVALID_PARAMETER), fallback ve WDA_MONITOR (co tu
+        // Windows 7) - danh doi: an duoc khoi capture nhung cung an luon khoi
+        // remote desktop/may chieu.
         BOOL ok = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        DWORD affinityUsed = WDA_EXCLUDEFROMCAPTURE;
+        if (!ok) {
+            ok = SetWindowDisplayAffinity(hwnd, WDA_MONITOR);
+            affinityUsed = WDA_MONITOR;
+        }
         LogLine(L"CreateWindowExW - class=\"%s\" title=\"%s\" hwnd=%p "
-                 L"SetWindowDisplayAffinity=%d (err=%lu) pid=%lu\n",
+                 L"SetWindowDisplayAffinity(affinity=0x%X)=%d (err=%lu) pid=%lu\n",
                  lpClassName ? lpClassName : L"", lpWindowName ? lpWindowName : L"",
-                 hwnd, ok, ok ? 0 : GetLastError(), GetCurrentProcessId());
+                 hwnd, affinityUsed, ok, ok ? 0 : GetLastError(), GetCurrentProcessId());
     }
 
     return hwnd;
