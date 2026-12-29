@@ -158,9 +158,27 @@ static bool HasRealContentReadAccess(ACCESS_MASK desiredAccess)
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
 #endif
 
+// True neu process CHINH (module .exe) duoc build voi /SUBSYSTEM:WINDOWS (GUI) - doc
+// truc tiep tu PE header (IMAGE_OPTIONAL_HEADER.Subsystem), KHONG goi API Win32 nao, an
+// toan de goi trong DllMain (khong dung toi loader lock). Process console (/SUBSYSTEM:
+// CONSOLE, vd cmd-line tool, service) hau nhu khong bao gio tao top-level window that su
+// can bao ve - bo qua hoan toan hook CreateWindowExW/EnumWindows cho nhom nay de do ton
+// tai nguyen va rac log, thay vi kiem tra tung window mot.
+static bool IsGuiSubsystem()
+{
+    HMODULE hExe = GetModuleHandleW(nullptr);
+    PIMAGE_DOS_HEADER dos = (PIMAGE_DOS_HEADER)hExe;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+    PIMAGE_NT_HEADERS nt = (PIMAGE_NT_HEADERS)((BYTE*)hExe + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
+    return nt->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI;
+}
+
 static HWND g_windows[64];
 static int g_windowCount = 0;
 static CRITICAL_SECTION g_windowCs;
+// Quyet dinh 1 lan luc attach, dung lai luc detach de dam bao attach/detach doi xung.
+static bool g_screenshotHookActive = false;
 
 static void RememberWindow(HWND hwnd)
 {
@@ -187,28 +205,44 @@ static void ApplyCaptureBlock(HWND hwnd, const wchar_t* reason)
              hwnd, reason, affinityUsed, ok, ok ? 0 : GetLastError(), GetCurrentProcessId());
 }
 
-// Goi NGAY KHI phat hien file cam/nhan cao LAN DAU - quet lai toan bo window da tung thay
-// (ke ca window tao TRUOC khi file cam duoc mo) va ap chan chup cho tat ca.
-static void ApplyCaptureBlockToAllTrackedWindows(const wchar_t* reason)
-{
-    EnterCriticalSection(&g_windowCs);
-    HWND copy[64];
-    int count = g_windowCount;
-    for (int i = 0; i < count; i++) copy[i] = g_windows[i];
-    LeaveCriticalSection(&g_windowCs);
+static bool g_windowsSeeded = false;
 
-    for (int i = 0; i < count; i++) ApplyCaptureBlock(copy[i], reason);
-}
-
-// EnumWindows callback - chay 1 lan luc DLL_PROCESS_ATTACH de nap san cac window DA TON
-// TAI TU TRUOC khi DLL duoc inject (vd inject vao Notepad dang chay san) - nhung window
-// nay khong bao gio di qua DetourCreateWindowExW.
+// EnumWindows callback - nap san cac window DA TON TAI TU TRUOC khi DLL duoc inject (vd
+// inject vao Notepad dang chay san) - nhung window nay khong bao gio di qua
+// DetourCreateWindowExW.
 static BOOL CALLBACK EnumWindowsCallback(HWND hwnd, LPARAM)
 {
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == GetCurrentProcessId()) RememberWindow(hwnd);
     return TRUE;
+}
+
+// Goi NGAY KHI phat hien file cam/nhan cao LAN DAU - quet lai toan bo window da tung thay
+// (ke ca window tao TRUOC khi file cam duoc mo) va ap chan chup cho tat ca.
+//
+// QUAN TRONG: KHONG duoc goi EnumWindows trong DllMain/DLL_PROCESS_ATTACH - luc do loader
+// lock cua process dang bi khoa, EnumWindows phai lien lac cheo voi window manager, dung
+// vao loader lock gay treo/hong bo nho (da gap thuc te: WordPad bi EXCEPTION_ACCESS_
+// VIOLATION lap lai lien tuc tu hookdll.dll ngay luc khoi dong, khong bao gio hien cua so,
+// xac nhan qua Windows Event Log VA x64dbg tren VM). Vi vay viec "nap san window co tu
+// truoc" (EnumWindows) duoc DOI TOI DAY - diem nay chay sau khi DllMain da ket thuc tu lau
+// (duoc goi tu NtCreateFile hook, luc app da chay binh thuong), an toan de goi.
+static void ApplyCaptureBlockToAllTrackedWindows(const wchar_t* reason)
+{
+    EnterCriticalSection(&g_windowCs);
+    if (!g_windowsSeeded) {
+        g_windowsSeeded = true;
+        LeaveCriticalSection(&g_windowCs);
+        EnumWindows(EnumWindowsCallback, 0);
+        EnterCriticalSection(&g_windowCs);
+    }
+    HWND copy[64];
+    int count = g_windowCount;
+    for (int i = 0; i < count; i++) copy[i] = g_windows[i];
+    LeaveCriticalSection(&g_windowCs);
+
+    for (int i = 0; i < count; i++) ApplyCaptureBlock(copy[i], reason);
 }
 
 static void TrackLabelIfHigh(const wchar_t* normalizedPath, ACCESS_MASK desiredAccess)
@@ -648,6 +682,25 @@ BOOL WINAPI DetourEmptyClipboard()
 static HWND (WINAPI *TrueCreateWindowExW)(
     DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID) = CreateWindowExW;
 
+// lpClassName (va ve ly thuyet ca lpWindowName) co the la 1 ATOM (so nguyen nho, ket qua
+// tu RegisterClass truoc do) ep kieu thanh LPCWSTR, KHONG phai con tro chuoi that -
+// Windows cho phep ca 2 cach. Thuc nghiem: UIRibbon (Office Ribbon toolbar, vd WordPad)
+// goi CreateWindowExW LONG NHAU (de quy, tu ben trong 1 lan goi CreateWindowExW khac) voi
+// lpClassName la ATOM dang nay - neu doc no nhu chuoi (%s) se doc nham dia chi nho (vd
+// 0xC3A1), chua bao gio duoc map, gay EXCEPTION_ACCESS_VIOLATION lap lai lien tuc, cuoi
+// cung WordPad chet truoc khi kip hien cua so (da xac nhan qua Windows Event Log + cdb
+// tren may that). Dung macro IS_INTRESOURCE co san cua Windows (dung cho chinh tinh
+// huong nay) de phan biet truoc khi log.
+static const wchar_t* SafeStringOrAtom(LPCWSTR s, wchar_t* buf, size_t bufCch)
+{
+    if (!s) return L"";
+    if (IS_INTRESOURCE(s)) {
+        swprintf_s(buf, bufCch, L"#%u (atom)", (unsigned)(ULONG_PTR)s);
+        return buf;
+    }
+    return s;
+}
+
 HWND WINAPI DetourCreateWindowExW(
     DWORD dwExStyle, LPCWSTR lpClassName, LPCWSTR lpWindowName, DWORD dwStyle,
     int X, int Y, int nWidth, int nHeight, HWND hWndParent, HMENU hMenu,
@@ -668,18 +721,19 @@ HWND WINAPI DetourCreateWindowExW(
     // ApplyCaptureBlockToAllTrackedWindows).
     if (hwnd && hWndParent == NULL) {
         RememberWindow(hwnd);
+        wchar_t classBuf[32], titleBuf[32];
+        const wchar_t* classStr = SafeStringOrAtom(lpClassName, classBuf, _countof(classBuf));
+        const wchar_t* titleStr = SafeStringOrAtom(lpWindowName, titleBuf, _countof(titleBuf));
         bool restricted = IsProcessRestricted();
         if (restricted) {
             ApplyCaptureBlock(hwnd, L"tao window luc da restricted");
             LogLine(L"CreateWindowExW - class=\"%s\" title=\"%s\" hwnd=%p - process dang/da mo "
                      L"file cam hoac nhan muc cao, pid=%lu\n",
-                     lpClassName ? lpClassName : L"", lpWindowName ? lpWindowName : L"",
-                     hwnd, GetCurrentProcessId());
+                     classStr, titleStr, hwnd, GetCurrentProcessId());
         } else {
             LogLine(L"CreateWindowExW - class=\"%s\" title=\"%s\" hwnd=%p - process con \"sach\", "
                      L"KHONG chan chup, pid=%lu\n",
-                     lpClassName ? lpClassName : L"", lpWindowName ? lpWindowName : L"",
-                     hwnd, GetCurrentProcessId());
+                     classStr, titleStr, hwnd, GetCurrentProcessId());
         }
     }
 
@@ -698,9 +752,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         InitializeCriticalSection(&g_windowCs);
         setlocale(LC_ALL, ".UTF8");
         InitSharedState();
-        // Nap san cac top-level window DA TON TAI TU TRUOC (vd inject vao app dang chay
-        // san) - cac window nay khong bao gio di qua DetourCreateWindowExW.
-        EnumWindows(EnumWindowsCallback, 0);
+        g_screenshotHookActive = IsGuiSubsystem();
+        // KHONG goi EnumWindows o day - xem giai thich chi tiet (loader lock, crash that
+        // tren WordPad) ngay truoc ham ApplyCaptureBlockToAllTrackedWindows. Viec nap san
+        // window co tu truoc duoc doi toi luc phat hien file cam/nhan cao lan dau.
         DetourTransactionBegin();
         DetourUpdateThread(GetCurrentThread());
         DetourAttach(&(PVOID&)TrueStartDocW, DetourStartDocW);
@@ -715,9 +770,13 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         DetourAttach(&(PVOID&)TrueSetClipboardData, DetourSetClipboardData);
         DetourAttach(&(PVOID&)TrueGetClipboardData, DetourGetClipboardData);
         DetourAttach(&(PVOID&)TrueEmptyClipboard, DetourEmptyClipboard);
-        DetourAttach(&(PVOID&)TrueCreateWindowExW, DetourCreateWindowExW);
+        // Chi hook CreateWindowExW (chan chup man hinh) voi process GUI - process console/
+        // service hau nhu khong tao top-level window that su can bao ve, bo qua de do ton
+        // tai nguyen va rac log.
+        if (g_screenshotHookActive) DetourAttach(&(PVOID&)TrueCreateWindowExW, DetourCreateWindowExW);
         DetourTransactionCommit();
-        LogLine(L"=== attached (print+clipboard+screenshot), pid=%lu === cau hinh: %zu keyword, %zu file, %zu thu muc\n",
+        LogLine(L"=== attached (print+clipboard%s), pid=%lu === cau hinh: %zu keyword, %zu file, %zu thu muc\n",
+                 g_screenshotHookActive ? L"+screenshot" : L", KHONG GUI nen bo qua screenshot",
                  GetCurrentProcessId(), g_cfg.keywords.size(), g_cfg.files.size(), g_cfg.dirs.size());
     } else if (reason == DLL_PROCESS_DETACH) {
         DetourTransactionBegin();
@@ -734,7 +793,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         DetourDetach(&(PVOID&)TrueSetClipboardData, DetourSetClipboardData);
         DetourDetach(&(PVOID&)TrueGetClipboardData, DetourGetClipboardData);
         DetourDetach(&(PVOID&)TrueEmptyClipboard, DetourEmptyClipboard);
-        DetourDetach(&(PVOID&)TrueCreateWindowExW, DetourCreateWindowExW);
+        if (g_screenshotHookActive) DetourDetach(&(PVOID&)TrueCreateWindowExW, DetourCreateWindowExW);
         DetourTransactionCommit();
         if (g_shared) UnmapViewOfFile(g_shared);
         if (g_hMapping) CloseHandle(g_hMapping);
