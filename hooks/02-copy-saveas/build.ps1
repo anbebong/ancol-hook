@@ -11,6 +11,7 @@ $bin = Join-Path $here "bin"
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 $hookSrc = Join-Path $here "src\hookdll.cpp"
 $testSrc = Join-Path $here "src\copytest.cpp"
+$saveTestSrc = Join-Path $here "src\savetest.cpp"
 
 Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
     "/LD /EHsc /I `"$detoursInc`" `"$hookSrc`" /link /LIBPATH:`"$detoursLib`" detours.lib"
@@ -18,4 +19,7 @@ Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
 Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
     "/EHsc `"$testSrc`""
 
-Write-Host "OK: $bin\hookdll.dll, $bin\copytest.exe"
+Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
+    "/EHsc `"$saveTestSrc`""
+
+Write-Host "OK: $bin\hookdll.dll, $bin\copytest.exe, $bin\savetest.exe"
