@@ -24,6 +24,7 @@
 #include <locale.h>
 #include <dbghelp.h>
 #include "../../common/dlp_config.h"
+#include "../../common/dlp_label.h"
 #pragma comment(lib, "ntdll.lib")
 // KHONG link tinh dbghelp.lib: da gap loi thuc nghiem khi inject vao WINWORD.EXE -
 // "entry point not found" vi Word mang theo 1 ban dbghelp.dll RIENG trong thu muc cai
@@ -163,7 +164,79 @@ static CRITICAL_SECTION g_trackCs;
 static bool g_everOpenedForbidden = false;
 static wchar_t g_everOpenedForbiddenPath[MAX_PATH] = {0};
 
-static void TrackIfForbidden(HANDLE h, const wchar_t* fullPath)
+// Nguong chung de quyet dinh chan dua tren NHAN NOI DUNG (level 0-3, doc qua
+// dlp_label::GetLabel - xem hooks/common/dlp_label.h). Mot nguong CHUNG cho moi hanh
+// dong (in, copy, keo-tha...) thay vi rieng tung loai - don gian hoa, chon theo thong
+// nhat voi nguoi dung: "dung 1 nguong chung truoc". level >= nguong nay thi chan.
+static const unsigned char LABEL_BLOCK_THRESHOLD = 1;
+
+// Giong g_everOpenedForbidden (dua theo dlp_config.txt) nhung dua theo NHAN agent da
+// gan san (dlp_label), chay SONG SONG - CA 2 dieu kien, dung 1 trong 2 dung la chan
+// (xem hooks/MEMORY.md / hoi thoai thiet ke: "chay song song, cai nao dung cung chan").
+// Day cung la co che "da tung mo" (sticky, khong xoa khi dong handle) giong het ly do o
+// g_everOpenedForbidden: app that mo file, doc vao bo nho, dong handle gan nhu ngay lap
+// tuc, roi in/luu tay sau do rat lau - kiem tra "dang mo NGAY LUC hanh dong" se bo sot.
+static bool g_everOpenedHighLabel = false;
+static wchar_t g_everOpenedHighLabelPath[MAX_PATH] = {0};
+static unsigned char g_everOpenedHighLabelLevel = 0;
+
+// Phat hien thuc nghiem (xem log VM thuc te): Word tu dong "cham" cac file trong Recent
+// Files (vd de lay thumbnail/metadata cho man hinh Backstage) bang CreateFileW/
+// NtCreateFile CHI VOI FILE_READ_ATTRIBUTES (+ SYNCHRONIZE), KHONG he co FILE_READ_DATA/
+// GENERIC_READ - tuc la khong doc 1 byte noi dung nao ca. Neu van tinh day la "da mo file
+// cam" (sticky), moi file trong Recent List deu co the lam "nhiem" ca process mai mai, gay
+// chan nham moi lan in sau du khong lien quan. Chi coi la "mo that" (du dieu kien set co
+// sticky) khi DesiredAccess co kha nang doc NOI DUNG - tranh nham voi loai truy van chi
+// xem thuoc tinh/icon/thumbnail nay.
+static bool HasRealContentReadAccess(ACCESS_MASK desiredAccess)
+{
+    return (desiredAccess & (FILE_READ_DATA | GENERIC_READ)) != 0;
+}
+
+// Kiem tra nhan noi dung cho MOI file duoc mo (khong gioi han trong danh sach
+// dlp_config.txt - nhan la do agent rieng gan, doc lap voi cau hinh hook). Hook KHONG
+// tu quet noi dung o day - chi doc ket qua co san (dlp_label::GetLabel). Neu chua co
+// nhan (found=false) hoac chu ky sai (verified=false): coi la AN TOAN, CHO QUA, chi log
+// lai - quyet dinh chinh sach da thong nhat, KHONG duoc tu suy dien thanh nguy hiem.
+static void TrackLabelIfHigh(const wchar_t* normalizedPath, ACCESS_MASK desiredAccess)
+{
+    if (!normalizedPath || _wcsicmp(normalizedPath, g_logPath) == 0) return;
+    // Agent chi quet .txt/.csv/.docx/.xlsx/.pptx (xem dlp_label::HasScannableExtension) -
+    // cac duoi khac chac chan khong bao gio co nhan, bo qua som de khoi mo ADS that bai
+    // va ghi log rac moi lan mo file khong lien quan.
+    if (!dlp_label::HasScannableExtension(normalizedPath)) return;
+
+    dlp_label::Label lbl = dlp_label::GetLabel(normalizedPath);
+    if (!lbl.found) {
+        LogLine(L"Nhan noi dung: chua co nhan cho \"%s\" - coi la an toan, cho qua, pid=%lu\n",
+                 normalizedPath, GetCurrentProcessId());
+        return;
+    }
+    if (!lbl.verified) {
+        LogLine(L"Nhan noi dung: co ADS nhung CHU KY SAI/khong doc duoc khoa cho \"%s\" - khong tin, cho qua, pid=%lu\n",
+                 normalizedPath, GetCurrentProcessId());
+        return;
+    }
+    LogLine(L"Nhan noi dung: \"%s\" level=%u (nguong chan=%u) DesiredAccess=0x%08X pid=%lu\n",
+             normalizedPath, (unsigned)lbl.level, (unsigned)LABEL_BLOCK_THRESHOLD,
+             (unsigned)desiredAccess, GetCurrentProcessId());
+    if (lbl.level < LABEL_BLOCK_THRESHOLD) return;
+    if (!HasRealContentReadAccess(desiredAccess)) {
+        LogLine(L"Nhan noi dung: level cao nhung chi doc thuoc tinh (khong doc noi dung that) - BO QUA, khong tinh la da mo, \"%s\" pid=%lu\n",
+                 normalizedPath, GetCurrentProcessId());
+        return;
+    }
+
+    EnterCriticalSection(&g_trackCs);
+    if (!g_everOpenedHighLabel) {
+        g_everOpenedHighLabel = true;
+        g_everOpenedHighLabelLevel = lbl.level;
+        wcsncpy_s(g_everOpenedHighLabelPath, normalizedPath, MAX_PATH - 1);
+    }
+    LeaveCriticalSection(&g_trackCs);
+}
+
+static void TrackIfForbidden(HANDLE h, const wchar_t* fullPath, ACCESS_MASK desiredAccess)
 {
     if (h == INVALID_HANDLE_VALUE || h == nullptr || !fullPath) return;
     wchar_t normalized[MAX_PATH];
@@ -177,6 +250,17 @@ static void TrackIfForbidden(HANDLE h, const wchar_t* fullPath)
     // chinh no ghi log.
     if (_wcsicmp(normalized, g_logPath) == 0) return;
 
+    // Phat hien thuc nghiem tren VM that: Word tu "cham" file trong Recent Files
+    // (DesiredAccess chi co FILE_READ_ATTRIBUTES+SYNCHRONIZE, vd 0x00100080) de lay
+    // thumbnail/metadata cho Backstage, KHONG he doc noi dung - neu van tinh la "da mo
+    // file cam" se gay chan nham MOI lan in sau trong ca phien Word, voi file HOAN TOAN
+    // khong lien quan. Chi set co sticky khi THUC SU co kha nang doc noi dung.
+    if (!HasRealContentReadAccess(desiredAccess)) {
+        LogLine(L"File cam \"%s\" bi mo nhung CHI DOC THUOC TINH (DesiredAccess=0x%08X, khong co FILE_READ_DATA/GENERIC_READ) - BO QUA, khong tinh la da mo, pid=%lu\n",
+                 normalized, (unsigned)desiredAccess, GetCurrentProcessId());
+        return;
+    }
+
     EnterCriticalSection(&g_trackCs);
     if (g_trackedCount < _countof(g_tracked)) {
         g_tracked[g_trackedCount].h = h;
@@ -188,8 +272,8 @@ static void TrackIfForbidden(HANDLE h, const wchar_t* fullPath)
         wcsncpy_s(g_everOpenedForbiddenPath, normalized, MAX_PATH - 1);
     }
     LeaveCriticalSection(&g_trackCs);
-    LogLine(L"Theo doi file cam dang mo (cho kiem tra luc in): \"%s\" handle=%p pid=%lu\n",
-             normalized, h, GetCurrentProcessId());
+    LogLine(L"Theo doi file cam dang mo (cho kiem tra luc in): \"%s\" handle=%p DesiredAccess=0x%08X pid=%lu\n",
+             normalized, h, (unsigned)desiredAccess, GetCurrentProcessId());
 }
 
 static void UntrackHandle(HANDLE h)
@@ -214,6 +298,20 @@ static bool ProcessHasForbiddenFileOpen(wchar_t* outPath, size_t outPathCch)
     EnterCriticalSection(&g_trackCs);
     bool found = g_everOpenedForbidden;
     if (found && outPath) wcsncpy_s(outPath, outPathCch, g_everOpenedForbiddenPath, outPathCch - 1);
+    LeaveCriticalSection(&g_trackCs);
+    return found;
+}
+
+// Tuong tu ProcessHasForbiddenFileOpen nhung dua theo nhan noi dung (dlp_label) thay vi
+// dlp_config.txt - xem g_everOpenedHighLabel.
+static bool ProcessHasHighLabelOpen(wchar_t* outPath, size_t outPathCch, unsigned char* outLevel)
+{
+    EnterCriticalSection(&g_trackCs);
+    bool found = g_everOpenedHighLabel;
+    if (found) {
+        if (outPath) wcsncpy_s(outPath, outPathCch, g_everOpenedHighLabelPath, outPathCch - 1);
+        if (outLevel) *outLevel = g_everOpenedHighLabelLevel;
+    }
     LeaveCriticalSection(&g_trackCs);
     return found;
 }
@@ -263,7 +361,12 @@ NTSTATUS NTAPI DetourNtCreateFile(
     if (NT_SUCCESS(st) && FileHandle && *FileHandle) {
         wchar_t finalPath[MAX_PATH];
         DWORD n = GetFinalPathNameByHandleW(*FileHandle, finalPath, MAX_PATH, FILE_NAME_NORMALIZED);
-        if (n > 0 && n < MAX_PATH) TrackIfForbidden(*FileHandle, finalPath);
+        if (n > 0 && n < MAX_PATH) {
+            TrackIfForbidden(*FileHandle, finalPath, DesiredAccess);
+            // Kiem tra nhan noi dung cho MOI file mo thanh cong (khong chi file nam trong
+            // dlp_config.txt) - nhan la do agent rieng gan, doc lap voi danh sach path cam.
+            TrackLabelIfHigh(finalPath, DesiredAccess);
+        }
     }
     return st;
 }
@@ -317,6 +420,11 @@ int WINAPI DetourStartDocW(HDC hdc, const DOCINFOW* lpdi)
 
     wchar_t forbiddenPath[MAX_PATH] = L"";
     bool hasForbiddenOpen = ProcessHasForbiddenFileOpen(forbiddenPath, _countof(forbiddenPath));
+    // Log KHONG DIEU KIEN gia tri hasForbiddenOpen - de doi chieu voi cac dong "Theo doi
+    // file cam dang mo" phia truoc, xac nhan co dung la co dau hieu mat dong bo giua co
+    // g_everOpenedForbidden va ket qua kiem tra tai day hay khong (thay vi chi doan).
+    LogLine(L"StartDocW - kiem tra: hasForbiddenOpen=%d forbiddenPath=\"%s\" ten tai lieu=\"%s\" pid=%lu\n",
+             (int)hasForbiddenOpen, forbiddenPath, docName, GetCurrentProcessId());
 
     if (dlp::ContainsForbiddenKeyword(g_cfg, docName)) {
         LogLine(L"BLOCKED StartDocW - ten tai lieu chua tu khoa cam: \"%s\" pid=%lu\n",
@@ -333,6 +441,19 @@ int WINAPI DetourStartDocW(HDC hdc, const DOCINFOW* lpdi)
     if (hasForbiddenOpen) {
         LogLine(L"BLOCKED StartDocW - process dang mo file cam \"%s\" (ten job in: \"%s\"), pid=%lu\n",
                  forbiddenPath, docName, GetCurrentProcessId());
+        MarkBlocked(hdc);
+        SetLastError(ERROR_ACCESS_DENIED);
+        return 0;
+    }
+
+    // Dieu kien thu 3, chay SONG SONG voi 2 dieu kien tren (dlp_config.txt) - dua theo
+    // NHAN NOI DUNG agent da gan san (dlp_label), KHONG phai do hook tu quet. Bat ky
+    // dieu kien nao trong 3 dung deu chan.
+    wchar_t labelPath[MAX_PATH] = L"";
+    unsigned char labelLevel = 0;
+    if (ProcessHasHighLabelOpen(labelPath, _countof(labelPath), &labelLevel)) {
+        LogLine(L"BLOCKED StartDocW - process dang mo file co nhan muc do %u \"%s\" (ten job in: \"%s\"), pid=%lu\n",
+                 (unsigned)labelLevel, labelPath, docName, GetCurrentProcessId());
         MarkBlocked(hdc);
         SetLastError(ERROR_ACCESS_DENIED);
         return 0;
