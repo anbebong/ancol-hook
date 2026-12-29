@@ -36,8 +36,9 @@ function Invoke-ClBuild32 {
     if ($LASTEXITCODE -ne 0) { throw "Build loi (cl.exe exit code $LASTEXITCODE)" }
 }
 
-Invoke-ClBuild32 "/LD /EHsc /I `"$detoursInc`" `"$hookSrc`" /link /LIBPATH:`"$detoursLib`" detours.lib gdi32.lib user32.lib"
-Invoke-ClBuild32 "/EHsc /I `"$detoursInc`" `"$testSrc`" /link gdi32.lib"
+# /Zi + /link /DEBUG: sinh kem file .pdb de debug duoc ban x86 (xem giai thich trong build.ps1).
+Invoke-ClBuild32 "/LD /EHsc /Zi /I `"$detoursInc`" `"$hookSrc`" /link /DEBUG /LIBPATH:`"$detoursLib`" detours.lib gdi32.lib user32.lib"
+Invoke-ClBuild32 "/EHsc /Zi /I `"$detoursInc`" `"$testSrc`" /link /DEBUG gdi32.lib"
 
 Copy-Item (Join-Path $detoursBin "withdll.exe") $bin -Force
 
