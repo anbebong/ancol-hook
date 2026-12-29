@@ -147,6 +147,70 @@ static bool HasRealContentReadAccess(ACCESS_MASK desiredAccess)
     return (desiredAccess & (FILE_READ_DATA | GENERIC_READ)) != 0;
 }
 
+// ============================================================================
+// Danh sach top-level window CUA PROCESS NAY - de ap lai SetWindowDisplayAffinity cho
+// window DA TUNG TON TAI TU TRUOC khi phat hien file cam/nhan cao (xem giai thich: HWND
+// la 1 con so hop le mai mai, goi lai ham nay bat cu luc nao cung co tac dung, khong bat
+// buoc phai goi dung luc CreateWindowExW).
+// ============================================================================
+
+#ifndef WDA_EXCLUDEFROMCAPTURE
+#define WDA_EXCLUDEFROMCAPTURE 0x00000011
+#endif
+
+static HWND g_windows[64];
+static int g_windowCount = 0;
+static CRITICAL_SECTION g_windowCs;
+
+static void RememberWindow(HWND hwnd)
+{
+    EnterCriticalSection(&g_windowCs);
+    bool exists = false;
+    for (int i = 0; i < g_windowCount; i++) if (g_windows[i] == hwnd) { exists = true; break; }
+    if (!exists && g_windowCount < _countof(g_windows)) g_windows[g_windowCount++] = hwnd;
+    LeaveCriticalSection(&g_windowCs);
+}
+
+// Goi SetWindowDisplayAffinity (uu tien WDA_EXCLUDEFROMCAPTURE, fallback WDA_MONITOR neu
+// may cu hon Windows 10 2004) len 1 window - dung chung cho ca luc tao window moi LAN luc
+// ap lai hoi to cho window cu.
+static void ApplyCaptureBlock(HWND hwnd, const wchar_t* reason)
+{
+    if (!IsWindow(hwnd)) return; // window co the da dong roi
+    BOOL ok = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+    DWORD affinityUsed = WDA_EXCLUDEFROMCAPTURE;
+    if (!ok) {
+        ok = SetWindowDisplayAffinity(hwnd, WDA_MONITOR);
+        affinityUsed = WDA_MONITOR;
+    }
+    LogLine(L"SetWindowDisplayAffinity hwnd=%p (%s): affinity=0x%X ok=%d (err=%lu) pid=%lu\n",
+             hwnd, reason, affinityUsed, ok, ok ? 0 : GetLastError(), GetCurrentProcessId());
+}
+
+// Goi NGAY KHI phat hien file cam/nhan cao LAN DAU - quet lai toan bo window da tung thay
+// (ke ca window tao TRUOC khi file cam duoc mo) va ap chan chup cho tat ca.
+static void ApplyCaptureBlockToAllTrackedWindows(const wchar_t* reason)
+{
+    EnterCriticalSection(&g_windowCs);
+    HWND copy[64];
+    int count = g_windowCount;
+    for (int i = 0; i < count; i++) copy[i] = g_windows[i];
+    LeaveCriticalSection(&g_windowCs);
+
+    for (int i = 0; i < count; i++) ApplyCaptureBlock(copy[i], reason);
+}
+
+// EnumWindows callback - chay 1 lan luc DLL_PROCESS_ATTACH de nap san cac window DA TON
+// TAI TU TRUOC khi DLL duoc inject (vd inject vao Notepad dang chay san) - nhung window
+// nay khong bao gio di qua DetourCreateWindowExW.
+static BOOL CALLBACK EnumWindowsCallback(HWND hwnd, LPARAM)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == GetCurrentProcessId()) RememberWindow(hwnd);
+    return TRUE;
+}
+
 static void TrackLabelIfHigh(const wchar_t* normalizedPath, ACCESS_MASK desiredAccess)
 {
     if (!normalizedPath || _wcsicmp(normalizedPath, g_logPath) == 0) return;
@@ -173,13 +237,20 @@ static void TrackLabelIfHigh(const wchar_t* normalizedPath, ACCESS_MASK desiredA
         return;
     }
 
+    bool firstTime = false;
     EnterCriticalSection(&g_trackCs);
     if (!g_everOpenedHighLabel) {
         g_everOpenedHighLabel = true;
         g_everOpenedHighLabelLevel = lbl.level;
         wcsncpy_s(g_everOpenedHighLabelPath, normalizedPath, MAX_PATH - 1);
+        firstTime = true;
     }
     LeaveCriticalSection(&g_trackCs);
+
+    // Lan dau phat hien nhan cao - ap lai chan chup HOI TO cho moi window da tung thay,
+    // ke ca window tao TU TRUOC luc nay (xem giai thich trong README: HWND van dung
+    // duoc, goi lai SetWindowDisplayAffinity bat cu luc nao cung co tac dung).
+    if (firstTime) ApplyCaptureBlockToAllTrackedWindows(L"phat hien nhan muc cao");
 }
 
 static void TrackIfForbidden(HANDLE h, const wchar_t* fullPath, ACCESS_MASK desiredAccess)
@@ -195,6 +266,7 @@ static void TrackIfForbidden(HANDLE h, const wchar_t* fullPath, ACCESS_MASK desi
         return;
     }
 
+    bool firstTime = false;
     EnterCriticalSection(&g_trackCs);
     if (g_trackedCount < _countof(g_tracked)) {
         g_tracked[g_trackedCount].h = h;
@@ -204,10 +276,14 @@ static void TrackIfForbidden(HANDLE h, const wchar_t* fullPath, ACCESS_MASK desi
     if (!g_everOpenedForbidden) {
         g_everOpenedForbidden = true;
         wcsncpy_s(g_everOpenedForbiddenPath, normalized, MAX_PATH - 1);
+        firstTime = true;
     }
     LeaveCriticalSection(&g_trackCs);
     LogLine(L"Theo doi file cam dang mo: \"%s\" handle=%p DesiredAccess=0x%08X pid=%lu\n",
              normalized, h, (unsigned)desiredAccess, GetCurrentProcessId());
+
+    // Lan dau phat hien file cam - ap lai chan chup HOI TO cho moi window da tung thay.
+    if (firstTime) ApplyCaptureBlockToAllTrackedWindows(L"phat hien file cam");
 }
 
 static void UntrackHandle(HANDLE h)
@@ -565,15 +641,9 @@ BOOL WINAPI DetourEmptyClipboard()
 }
 
 // ============================================================================
-// Chong chup man hinh - LAY TU 03-screenshot-protection, hook CreateWindowExW. Hook nay
-// DOC LAP voi tat ca logic o tren (khong doc/ghi chung bien nao voi file cam/in/clipboard),
-// chi dung chung 1 DLL va 1 file log cho tien theo doi.
+// Chong chup man hinh - LAY TU 03-screenshot-protection, hook CreateWindowExW. Dung
+// chung ApplyCaptureBlock/RememberWindow voi phan "ap lai hoi to" o tren.
 // ============================================================================
-
-// WDA_EXCLUDEFROMCAPTURE can SDK moi; dinh nghia lai cho chac neu SDK cu.
-#ifndef WDA_EXCLUDEFROMCAPTURE
-#define WDA_EXCLUDEFROMCAPTURE 0x00000011
-#endif
 
 static HWND (WINAPI *TrueCreateWindowExW)(
     DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID) = CreateWindowExW;
@@ -593,27 +663,18 @@ HWND WINAPI DetourCreateWindowExW(
     // o day chi chan chup khi process DANG/DA tung mo file cam (dlp_config) hoac file co
     // nhan muc do >= nguong (dlp_label) - dung CHUNG dieu kien IsProcessRestricted() voi
     // chan in/clipboard. Neu process "sach" (chua tung mo file nhay cam), window tao ra
-    // van chup duoc binh thuong, khong bi an.
+    // van chup duoc binh thuong, khong bi an - nhung van duoc GHI NHO (RememberWindow) de
+    // sau nay, neu process do moi mo file cam, co the ap lai hoi to (xem
+    // ApplyCaptureBlockToAllTrackedWindows).
     if (hwnd && hWndParent == NULL) {
+        RememberWindow(hwnd);
         bool restricted = IsProcessRestricted();
         if (restricted) {
-            // Uu tien WDA_EXCLUDEFROMCAPTURE (Windows 10 2004+): an khoi capture nhung
-            // van hien thi binh thuong o remote desktop/may chieu. Neu may chay ban
-            // Windows cu hon (API nay chua co, SetWindowDisplayAffinity tra loi
-            // ERROR_INVALID_PARAMETER), fallback ve WDA_MONITOR (co tu Windows 7) -
-            // danh doi: an duoc khoi capture nhung cung an luon khoi remote desktop/may
-            // chieu.
-            BOOL ok = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-            DWORD affinityUsed = WDA_EXCLUDEFROMCAPTURE;
-            if (!ok) {
-                ok = SetWindowDisplayAffinity(hwnd, WDA_MONITOR);
-                affinityUsed = WDA_MONITOR;
-            }
+            ApplyCaptureBlock(hwnd, L"tao window luc da restricted");
             LogLine(L"CreateWindowExW - class=\"%s\" title=\"%s\" hwnd=%p - process dang/da mo "
-                     L"file cam hoac nhan muc cao, CHAN CHUP: SetWindowDisplayAffinity(affinity=0x%X)=%d "
-                     L"(err=%lu) pid=%lu\n",
+                     L"file cam hoac nhan muc cao, pid=%lu\n",
                      lpClassName ? lpClassName : L"", lpWindowName ? lpWindowName : L"",
-                     hwnd, affinityUsed, ok, ok ? 0 : GetLastError(), GetCurrentProcessId());
+                     hwnd, GetCurrentProcessId());
         } else {
             LogLine(L"CreateWindowExW - class=\"%s\" title=\"%s\" hwnd=%p - process con \"sach\", "
                      L"KHONG chan chup, pid=%lu\n",
@@ -634,8 +695,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         InitializeCriticalSection(&g_cs);
         InitializeCriticalSection(&g_blockCs);
         InitializeCriticalSection(&g_trackCs);
+        InitializeCriticalSection(&g_windowCs);
         setlocale(LC_ALL, ".UTF8");
         InitSharedState();
+        // Nap san cac top-level window DA TON TAI TU TRUOC (vd inject vao app dang chay
+        // san) - cac window nay khong bao gio di qua DetourCreateWindowExW.
+        EnumWindows(EnumWindowsCallback, 0);
         DetourTransactionBegin();
         DetourUpdateThread(GetCurrentThread());
         DetourAttach(&(PVOID&)TrueStartDocW, DetourStartDocW);
@@ -675,6 +740,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         if (g_hMapping) CloseHandle(g_hMapping);
         DeleteCriticalSection(&g_trackCs);
         DeleteCriticalSection(&g_blockCs);
+        DeleteCriticalSection(&g_windowCs);
         DeleteCriticalSection(&g_cs);
     }
     return TRUE;

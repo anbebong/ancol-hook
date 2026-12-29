@@ -21,14 +21,18 @@ doc lap, de doi chieu khi can.
   - Ca 3 hanh vi (in, clipboard, chup man hinh) gio deu dung chung 1 dieu kien "process co
     nhiem hay khong", thay vi chong chup ap dung vo dieu kien nhu ban goc 03.
 
-**Luu y gioi han**: quyet dinh chan chup duoc tinh **tai thoi diem window duoc tao**. Neu
-process mo file cam/nhan cao **SAU KHI** window da ton tai roi, window do **khong duoc chan
-chup hoi to** (vi `SetWindowDisplayAffinity` chi duoc goi 1 lan luc `CreateWindowExW`, khong
-co co che theo doi lai sau nay). Trong thuc te vi du cua `09`/`05`, file nhay cam thuong
-duoc mo trong luc app da chay (vua mo cua so chinh, vua mo file) nen van hoat dung voi cac
-test da lam; neu can chan hoi to that chat, se can them 1 danh sach window top-level dang
-mo de goi lai `SetWindowDisplayAffinity` ngay khi phat hien file cam - chua lam trong ban
-nay.
+**Ap lai hoi to cho window da ton tai tu truoc**: `HWND` la 1 con so hop le mai mai (chi
+mat hieu luc khi window dong), nen `SetWindowDisplayAffinity` goi duoc bat ky luc nao, khong
+bat buoc dung luc `CreateWindowExW`. DLL nho lai (`RememberWindow`) MOI top-level window da
+tung thay - gom ca window tao truoc khi file cam duoc mo, LAN window co san tu truoc khi DLL
+duoc inject (quet 1 lan qua `EnumWindows` luc `DLL_PROCESS_ATTACH`). Ngay khi phat hien file
+cam/nhan cao LAN DAU (trong `TrackIfForbidden`/`TrackLabelIfHigh`), DLL quet lai toan bo danh
+sach nay va goi `SetWindowDisplayAffinity` cho TAT CA, ke ca cua so chinh da mo tu truoc do
+rat lau - khac phuc dung ca thuong gap nhat (mo app → mo file cam trong chinh cua so da co).
+
+Gioi han con lai (khong khac phuc duoc bang ky thuat DLL hook): window **da bi chup** o
+khoang thoi gian rat ngan giua luc file cam duoc mo va luc hook chay xong (vai chuc/tram ms)
+thi khong "cuu lai" duoc anh chup da chup roi - chi chan duoc CAC LAN CHUP SAU do.
 
 ## Cau hinh
 
