@@ -1,4 +1,4 @@
-# 11-all-in-one - Ban TACH FILE cua 10-print-clipboard-screenshot
+# all-in-one - Ban TACH FILE cua 10-print-clipboard-screenshot
 
 `10-print-clipboard-screenshot` **van giu nguyen**, khong dong cham - thu muc nay la ban
 moi, doc lap. **CUNG 1 hanh vi, chi khac cach to chuc code**: thay vi don tat ca vao 1 file
