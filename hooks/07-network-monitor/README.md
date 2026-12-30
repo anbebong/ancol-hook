@@ -1,15 +1,68 @@
 # 07-network-monitor
 
-Hook `connect`/`WSAConnect` và `send`/`WSASend` (ws2_32.dll) — **giám sát** (không chặn)
-xem một process đang kết nối/gửi dữ liệu ra ngoài tới đâu.
+Hook `connect`/`WSAConnect`, `send`/`WSASend`, `sendto`/`WSASendTo`, `getaddrinfo`/
+`GetAddrInfoW` (ws2_32.dll, cả TCP lẫn UDP) và `NtCreateFile` (ntdll.dll) — giám sát kết
+nối/gửi dữ liệu ra ngoài, và **chặn mở/đọc file trong vùng bảo vệ** (`dlp_config.txt` — xem
+`hooks/common/dlp_config.h`) nếu process đã từng kết nối/gửi dữ liệu tới 1 địa chỉ lạ.
 
 ## Hành vi
 
-- Log mọi lệnh `connect`/`WSAConnect`: địa chỉ IP:port đích (hỗ trợ cả IPv4 và IPv6),
+- Log mọi lệnh `connect`/`WSAConnect` (TCP): địa chỉ IP:port đích (hỗ trợ cả IPv4 và IPv6),
   kết quả, pid — vào `bin\hook_log.txt`.
 - Log mọi lệnh `send`/`WSASend`: số byte gửi đi trên socket đó, kết quả, pid.
-- **Không chặn gì** — mục đích ví dụ này là trả lời câu hỏi "app gửi dữ liệu đi đâu",
-  không phải ngăn chặn.
+- Log mọi lệnh `sendto`/`WSASendTo` (UDP): địa chỉ IP:port đích kèm trong từng lệnh gọi
+  (UDP không cần `connect()` trước — xem lý do hook riêng ở mục dưới).
+- **Chặn mở/đọc file trong vùng bảo vệ**: nếu process **kết nối/gửi dữ liệu thành công**
+  tới 1 **địa chỉ lạ** (không phải loopback/LAN riêng, tùy whitelist/blacklist trong
+  `trusted_ips.txt`) — qua `connect`, `WSAConnect`, `sendto` hoặc `WSASendTo` — hook đặt 1
+  **cờ nhớ bền vững** cho process đó (giống hệt pattern ở `02-copy-saveas`/`04-clipboard`/
+  `10-print-clipboard-screenshot`: 1 lần là đủ, cờ không bao giờ tự tắt dù sau đó đóng kết
+  nối). Từ lúc đó, mọi `NtCreateFile` có quyền đọc (`FILE_READ_DATA`/`GENERIC_READ`) **tới
+  file nằm trong vùng bảo vệ** (`KEYWORD:`/`FILE:`/`DIR:`/`FILENAME:` trong
+  `dlp_config.txt`, đặt cùng thư mục `hookdll.dll`) đều bị chặn — trả `STATUS_ACCESS_DENIED`.
+  Mở file **ngoài** vùng bảo vệ vẫn hoạt động bình thường, không bị ảnh hưởng.
+  - Không có `dlp_config.txt`: fallback mặc định giống `10-print-clipboard-screenshot` —
+    từ khóa `anpt`, file `secret.txt` và chính thư mục chứa `hookdll.dll` là vùng bảo vệ.
+  - Mục tiêu: chặn kiểu rò rỉ "kết nối ra C2/server lạ trước, rồi mới đọc file nhạy cảm để
+    gửi đi sau" — một khi process đã liên lạc với nơi không đáng tin, không còn tin được
+    việc nó đọc file nhạy cảm nữa (nhưng vẫn cho đọc file bình thường khác để không phá vỡ
+    hoạt động thông thường của app).
+- **Vì sao chặn ở `NtCreateFile` chứ không phải `CreateFileW`**: `CreateFileW` chỉ là 1
+  trong nhiều "cửa vào" — nhiều cách mở file (gọi thẳng `NtCreateFile`, hoặc mở file kiểu
+  "tên tương đối theo 1 RootDirectory handle" như hộp thoại Save As hiện đại của Notepad)
+  không đi qua `CreateFileW`, nhưng **mọi** cách đều phải đi qua `NtCreateFile` trước khi
+  chạm kernel thật — bài học rút ra từ việc debug `10-print-clipboard-screenshot`.
+- **Vì sao hook cả `sendto`/`WSASendTo` (UDP) ngoài `connect`/`WSAConnect`**: UDP không
+  cần "mở kết nối" trước — mỗi lần gửi tự kèm địa chỉ đích ngay trong lệnh gọi. Phần lớn
+  traffic UDP thực tế (DNS, QUIC/HTTP3, game online, VoIP) đi thẳng `sendto` không qua
+  `connect()`, nên nếu chỉ hook `connect`/`WSAConnect` sẽ bỏ sót hoàn toàn UDP.
+- **"Địa chỉ lạ" là gì**: loopback (`127.0.0.1`, `::1`) và các dải IP riêng tư
+  (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, link-local) **luôn luôn an toàn**, dù ở
+  chế độ nào. Ngoài ra còn 2 **chế độ lọc**, chọn bằng dòng `MODE:` trong
+  `bin\trusted_ips.txt` (xem mẫu đầy đủ ở `trusted_ips.sample.txt`, copy thành
+  `bin\trusted_ips.txt` để dùng — không có file này vẫn chạy được, mặc định WHITELIST):
+  - **`MODE:WHITELIST`** (mặc định nếu không ghi dòng `MODE:`): danh sách là các địa chỉ
+    **được tin cậy thêm**. Địa chỉ nào **không** trong danh sách bị coi là "lạ" → bị chặn.
+    Dùng khi muốn "chỉ cho phép vài địa chỉ nhất định, còn lại chặn hết".
+  - **`MODE:BLACKLIST`**: danh sách là các địa chỉ **bị coi là "lạ"** (ví dụ IP của
+    Facebook/Google/Telegram/Zalo). Chỉ địa chỉ **trong** danh sách mới bị chặn, còn lại
+    (kể cả public khác) đều được coi là an toàn. Dùng khi muốn "chỉ chặn vài địa chỉ cụ
+    thể, còn lại cho phép hết".
+  - Mỗi dòng có thể là **IP** (IPv4/IPv6) hoặc **tên miền** (vd `facebook.com`). Tên miền
+    được resolve **2 lớp**:
+    1. **Lúc load** (`hookdll.dll` được nạp): resolve tĩnh 1 lần để có ngay danh sách IP
+       ban đầu.
+    2. **Runtime** (hook `getaddrinfo`/`GetAddrInfoW`): mỗi lần **chính app** tự resolve
+       domain đó (ví dụ Chrome tra cứu `google.com` trước khi mở tab), hook bắt được đúng
+       **IP thật app sắp dùng** và tự thêm vào danh sách ngay lập tức — khắc phục việc bản
+       resolve tĩnh lúc load dễ bị lệch với các dịch vụ dùng nhiều IP/CDN xoay vòng
+       (Facebook, Google, Telegram...). Dù lớp 1 resolve thất bại (vd mạng chưa sẵn sàng
+       lúc DLL attach), domain vẫn được ghi nhận để lớp 2 bắt đúng sau này.
+  - **Không hỗ trợ CIDR/dải IP** — mọi so khớp đều theo IP chính xác (dù từ domain hay IP
+    thủ công). Nhờ lớp 2 ở trên, với domain thì độ chính xác theo kịp đúng IP app thực sự
+    dùng; chỉ khi app **tự có DNS resolver riêng không gọi `getaddrinfo`/`GetAddrInfoW`
+    của hệ thống** (ví dụ chế độ "Async DNS" nội bộ của Chrome, hoặc DNS-over-HTTPS) mới có
+    thể lọt. Xem ghi chú chi tiết trong `trusted_ips.sample.txt`.
 
 ## Giới hạn quan trọng — đọc trước khi dùng để "xem file X có bị gửi đi không"
 
@@ -27,14 +80,16 @@ xem một process đang kết nối/gửi dữ liệu ra ngoài tới đâu.
 ## Build
 
 ```powershell
-.\build.ps1
+.\build.ps1       # x64
+.\build-x86.ps1    # x86 - can khi inject vao app 32-bit that
 ```
 
-Ra `bin\hookdll.dll` và `bin\nettest.exe`.
+Ra `bin\hookdll.dll`, `bin\nettest.exe`, `bin\netfiletest.exe` (và tương ứng `bin.X86\...`).
 
 ## Test
 
-`nettest.exe <host> <port>` tự resolve DNS, kết nối TCP và gửi 1 đoạn text cố định.
+`nettest.exe <host> <port>` tự resolve DNS, kết nối TCP và gửi 1 đoạn text cố định (test
+phần giám sát, không liên quan chặn file).
 
 ```powershell
 cd bin
@@ -46,6 +101,51 @@ Kết quả mẫu đã kiểm chứng trong `hook_log.txt`:
 ```
 connect - socket=... -> 104.20.23.154:80 ret=0 pid=...
 send - socket=... 72 bytes ret=72 pid=...
+```
+
+### Test chặn mở/đọc file sau khi kết nối/gửi dữ liệu tới địa chỉ lạ
+
+`netfiletest.exe <host> <port> <file> [udp]` kết nối TCP (hoặc gửi UDP nếu thêm `udp`) rồi
+**thử mở file đó để đọc**, trong cùng 1 process — mô phỏng đúng kịch bản "kết nối/gửi dữ
+liệu ra ngoài trước, đọc file sau", không cần inject vào app thật hay dùng IFEO.
+
+```powershell
+cd bin
+echo "noi dung test" > test.txt
+
+# TCP toi dia chi LA (vd google.com) - mo file SAU DO phai BI CHAN:
+..\..\..\Detours\bin.X64\withdll.exe /d:hookdll.dll netfiletest.exe google.com 80 test.txt
+# Ket qua: "Khong mo/doc duoc file ... error=5", hook_log.txt co dong "BLOCKED NtCreateFile"
+
+# UDP toi dia chi LA (vd 8.8.8.8:53, KHONG goi connect()) - cung phai BI CHAN:
+..\..\..\Detours\bin.X64\withdll.exe /d:hookdll.dll netfiletest.exe 8.8.8.8 53 test.txt udp
+
+# Ket noi/gui toi dia chi tin cay (loopback/LAN rieng, hoac co trong trusted_ips.txt) - mo
+# file van OK binh thuong (TCP can co server dang lang nghe de connect thanh cong; UDP thi
+# khong can, vi la connectionless).
+```
+
+Đã kiểm chứng thực nghiệm: TCP tới `google.com:80` và UDP tới `8.8.8.8:53` (cả 2 là địa
+chỉ public, không trong whitelist) đều khiến `NtCreateFile` bị chặn ngay từ lần mở file đầu
+tiên sau đó; TCP/UDP tới `127.0.0.1` (loopback, tin cậy) thì không bị chặn.
+
+Muốn thêm địa chỉ public được tin cậy: copy `trusted_ips.sample.txt` thành
+`bin\trusted_ips.txt`, mỗi dòng 1 IP (không hỗ trợ domain, vì hook chặn ở tầng IP sau khi
+đã resolve DNS).
+
+Log dòng đầu (`=== attached ===`) luôn cho biết đã đọc được `trusted_ips.txt` hay chưa và
+đọc được bao nhiêu địa chỉ, vd:
+
+```
+Khong co trusted_ips.txt - chi tin loopback/LAN rieng mac dinh
+=== attached, pid=... === 0 dia chi tin tuong them (ngoai loopback/LAN rieng)
+```
+
+hoặc
+
+```
+Doc duoc trusted_ips.txt - 1 dia chi tin tuong them (ngoai loopback/LAN rieng)
+=== attached, pid=... === 1 dia chi tin tuong them (ngoai loopback/LAN rieng)
 ```
 
 Cũng có thể inject vào app thật (ví dụ trình duyệt) để xem nó kết nối tới những đâu:
@@ -139,7 +239,6 @@ lặp vô hạn (quan sát được hàng trăm dòng `attached` chỉ trong và
 
 ## Việc chưa làm (hướng mở rộng)
 
-- Chưa hook `WSASendTo`/`sendto` (UDP) — ví dụ này mới áp dụng cho TCP connect-based.
 - Chưa hook `getaddrinfo`/`GetAddrInfoW` để log tên domain được tra cứu trước khi
   connect bằng IP — hữu ích khi muốn biết tên miền thay vì chỉ IP, nhưng không phải
   app nào cũng gọi DNS qua hàm này (một số tự cache hoặc dùng DNS-over-HTTPS riêng).
