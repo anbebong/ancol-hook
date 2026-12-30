@@ -266,7 +266,40 @@ Test: `netfiletest.exe spawnchild <hookdll.dll> <host> <port> <file>` — tự k
 host:port rồi tự spawn 1 process con **cùng tên exe** (dùng
 `DetourCreateProcessWithDllsW` để con cũng được tiêm DLL ngay từ đầu, giống cách Chrome
 tự nhân bản chính nó), con chỉ thử mở file, không hề tự kết nối gì — xác nhận con vẫn bị
-chặn nhờ cờ của cha.
+chặn nhờ cờ của cha. Log lúc attach có in rõ `(nhom goc pid=...)` để thấy process nào là
+gốc, process nào là con, dễ debug khi xem `hook_log.txt`.
+
+**Ai giữ cho vùng nhớ dùng chung sống?** Mỗi process trong nhóm (gốc hoặc con) chỉ mở
+**ĐÚNG 1 handle map + 1 handle mutex duy nhất** (`EnsureSharedHandles`, lazy-init 1 lần,
+cache lại dùng cho mọi lần gọi sau đó trong CHÍNH process đó), rồi **cố tình không đóng**
+2 handle này cho tới khi process tự thoát. Miễn còn bất kỳ process nào trong nhóm (gốc
+hoặc con, viết hoặc đọc) còn sống, vùng nhớ vẫn còn; process cuối cùng thoát thì Windows
+tự giải phóng — không tồn đọng vĩnh viễn.
+
+**Bug rò rỉ handle thật đã gặp và sửa (không phải lý thuyết)**: lúc đầu hàm đọc
+(`IsSharedStateMarked`) tự `CreateFileMappingW` một handle MỚI ở **MỖI LẦN gọi** mà không
+đóng — và hàm này chạy ở **MỌI LẦN `NtCreateFile`** (mọi file/handle process mở, không chỉ
+file trong vùng bảo vệ). Với app mở hàng nghìn file trong vòng đời (Chrome là ví dụ điển
+hình), số handle rò rỉ tăng **không giới hạn**, cuối cùng cạn handle table và crash. Đã sửa
+bằng cách cache lại đúng 1 handle duy nhất, mở 1 lần, tái sử dụng cho mọi lần gọi sau —
+kiểm chứng thật bằng `netfiletest.exe handleleaktest <host> <port> <file> <so lan>`: gọi
+`NtCreateFile` 5000 lần liên tiếp, đo `GetProcessHandleCount` trước/sau — kết quả **tăng 0**
+(không rò rỉ nữa).
+
+**Đã kiểm chứng thật**:
+- Cha-con 1 cấp (BLACKLIST và WHITELIST, cả 2 đều đúng) — địa chỉ trong danh sách bị
+  chặn / ngoài danh sách không bị chặn.
+- Chuỗi **4 cấp** (gốc → cháu → chắt → chít, dùng `netfiletest.exe spawnchain`) — mọi cấp
+  tự tính ra ĐÚNG CÙNG 1 PID gốc (thấy rõ qua log `attached, pid=... (nhom goc pid=...)`),
+  cấp cuối cùng (không hề tự kết nối gì, chỉ mở file) vẫn bị chặn đúng nhờ cờ của cấp gốc.
+- Không rò rỉ handle sau 5000 lần `NtCreateFile` liên tiếp trong cùng 1 process.
+
+**Chưa kiểm chứng thật** (hướng mở rộng nếu cần dùng nghiêm túc hơn mức demo):
+- Race-condition hiếm: cha thoát CỰC NHANH ngay sau khi spawn con, trước khi con kịp tự
+  mở handle lần đầu (cửa sổ thời gian rất hẹp, chỉ đáng lo với process sống rất ngắn —
+  Chrome thực tế không gặp vì process gốc sống suốt phiên).
+- Nhiều process con cùng lúc chạy song song (chỉ test tuần tự 1 nhánh, chưa test nhánh
+  rẽ nhiều con cùng lúc).
 
 ## Việc chưa làm (hướng mở rộng)
 

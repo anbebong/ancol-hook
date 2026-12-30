@@ -144,52 +144,69 @@ struct SharedMarkState {
     wchar_t address[64];
 };
 
+// CHI mo/tao DUNG 1 LAN cho ca doi process (lazy-init, thread-safe bang g_cs da co san) -
+// KHONG duoc tao moi handle o moi lan goi TryMarkSharedState/IsSharedStateMarked, vi ham
+// IsSharedStateMarked bi goi o MOI LAN NtCreateFile (moi file/handle app mo, khong chi file
+// trong vung bao ve) - neu moi lan goi lai CreateFileMappingW mot handle MOI roi khong dong,
+// 1 process song lau mo hang nghin file (vd Chrome) se RO RI hang nghin handle lien tuc, cuoi
+// cung can kiet handle table va crash. Ca process CHI giu DUNG 1 handle map + 1 handle mutex
+// duy nhat, mo 1 lan, dung lai mai ve sau, Windows tu dong dong khi process thoat.
+static HANDLE g_hSharedMap = nullptr;
+static HANDLE g_hSharedMutex = nullptr;
+static volatile LONG g_sharedHandlesReady = 0;
+
+static void EnsureSharedHandles(DWORD rootPid)
+{
+    if (g_sharedHandlesReady) return;
+    EnterCriticalSection(&g_cs);
+    if (!g_sharedHandlesReady) {
+        wchar_t mutexName[64], mapName[64];
+        swprintf_s(mutexName, L"Local\\NetMonitor07_Mutex_%lu", rootPid);
+        swprintf_s(mapName, L"Local\\NetMonitor07_Shared_%lu", rootPid);
+        g_hSharedMutex = CreateMutexW(nullptr, FALSE, mutexName);
+        // KHONG CloseHandle: neu dong het moi handle toi vung nho nay, Windows HUY NGAY (no
+        // chi backing bang pagefile, khong phai file that) du dang dat ten - process khac
+        // spawn SAU se mo khong thay gi. Giu dung 1 handle nay toi khi CHINH process nay
+        // thoat la DU de gop phan giu vung nho song (mien con 1 process nao do trong nhom
+        // con song la du, khong can moi process deu phai song cung luc).
+        g_hSharedMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(SharedMarkState), mapName);
+        InterlockedExchange(&g_sharedHandlesReady, 1);
+    }
+    LeaveCriticalSection(&g_cs);
+}
+
 // Ghi "da ket noi toi dia chi la" vao vung nho CHUNG cho ca nhom (ten gan voi rootPid) -
 // goi khi BAT KY process nao trong nhom ket noi/gui du lieu toi dia chi la.
 static void TryMarkSharedState(DWORD rootPid, const wchar_t* address)
 {
-    wchar_t mutexName[64], mapName[64];
-    swprintf_s(mutexName, L"Local\\NetMonitor07_Mutex_%lu", rootPid);
-    swprintf_s(mapName, L"Local\\NetMonitor07_Shared_%lu", rootPid);
-
-    HANDLE hMutex = CreateMutexW(nullptr, FALSE, mutexName);
-    if (!hMutex) return;
-    WaitForSingleObject(hMutex, INFINITE);
-
-    // KHONG CloseHandle(hMap) - neu dong het moi handle, Windows HUY NGAY vung nho dung
-    // chung (vi no chi backing bang pagefile, khong phai file that) du dang dat ten, nen cac
-    // process con spawn SAU se mo khong thay gi. Co y "ro ri" handle toi khi process tu thoat
-    // (OS tu dong giai phong luc do) de vung nho song du lau cho ca nhom con dang chay.
-    HANDLE hMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(SharedMarkState), mapName);
-    if (hMap) {
-        SharedMarkState* p = (SharedMarkState*)MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(SharedMarkState));
-        if (p) {
-            if (InterlockedExchange(&p->marked, 1) == 0) {
-                wcsncpy_s(p->address, _countof(p->address), address, _countof(p->address) - 1);
-            }
-            UnmapViewOfFile(p);
+    EnsureSharedHandles(rootPid);
+    if (!g_hSharedMutex || !g_hSharedMap) return;
+    WaitForSingleObject(g_hSharedMutex, INFINITE);
+    SharedMarkState* p = (SharedMarkState*)MapViewOfFile(g_hSharedMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(SharedMarkState));
+    if (p) {
+        if (InterlockedExchange(&p->marked, 1) == 0) {
+            wcsncpy_s(p->address, _countof(p->address), address, _countof(p->address) - 1);
         }
+        UnmapViewOfFile(p);
     }
-    ReleaseMutex(hMutex);
-    CloseHandle(hMutex);
+    ReleaseMutex(g_hSharedMutex);
 }
 
 // Doc vung nho CHUNG cho nhom (rootPid) xem co process nao trong nhom DA danh dau chua -
-// goi tu BAT KY process nao trong nhom khi can kiem tra co bi chan mo file hay khong.
+// goi tu BAT KY process nao trong nhom khi can kiem tra co bi chan mo file hay khong (moi
+// lan NtCreateFile) - dung lai DUNG 1 handle da mo san (xem EnsureSharedHandles), KHONG tao
+// handle moi moi lan goi.
 static bool IsSharedStateMarked(DWORD rootPid, wchar_t* outAddress, size_t outCch)
 {
-    wchar_t mapName[64];
-    swprintf_s(mapName, L"Local\\NetMonitor07_Shared_%lu", rootPid);
-    HANDLE hMap = OpenFileMappingW(FILE_MAP_READ, FALSE, mapName);
-    if (!hMap) return false;
-    SharedMarkState* p = (SharedMarkState*)MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, sizeof(SharedMarkState));
+    EnsureSharedHandles(rootPid);
+    if (!g_hSharedMap) return false;
+    SharedMarkState* p = (SharedMarkState*)MapViewOfFile(g_hSharedMap, FILE_MAP_READ, 0, 0, sizeof(SharedMarkState));
     bool marked = false;
     if (p) {
         marked = (p->marked != 0);
         if (marked && outAddress) wcsncpy_s(outAddress, outCch, p->address, outCch - 1);
         UnmapViewOfFile(p);
     }
-    CloseHandle(hMap);
     return marked;
 }
 
@@ -794,8 +811,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         DetourAttach(&(PVOID&)TrueGetAddrInfoW, DetourGetAddrInfoW);
         DetourAttach(&(PVOID&)TrueNtCreateFile, DetourNtCreateFile);
         DetourTransactionCommit();
-        LogLine(L"=== attached, pid=%lu === che do %s, %zu dia chi trong danh sach\n",
-                 GetCurrentProcessId(), g_mode == FilterMode::Blacklist ? L"BLACKLIST" : L"WHITELIST",
+        DWORD rootPid = GetRootAncestorPid();
+        DWORD selfPid = GetCurrentProcessId();
+        LogLine(L"=== attached, pid=%lu (nhom goc pid=%lu%s) === che do %s, %zu dia chi trong danh sach\n",
+                 selfPid, rootPid, rootPid == selfPid ? L", chinh no la goc" : L", la process con",
+                 g_mode == FilterMode::Blacklist ? L"BLACKLIST" : L"WHITELIST",
                  g_listIps.size());
     } else if (reason == DLL_PROCESS_DETACH) {
         DetourTransactionBegin();
