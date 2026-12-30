@@ -237,11 +237,39 @@ lặp vô hạn (quan sát được hàng trăm dòng `attached` chỉ trong và
 `hook_log.txt`). `DllInjectLoader` tránh được lỗi này vì tạo process bằng cờ
 `DEBUG_ONLY_THIS_PROCESS`, khiến Windows **bỏ qua** redirect IFEO cho đúng lần gọi đó.
 
+## Ghép nhóm process cha-con (Chrome và các app đa-tiến-trình khác)
+
+App như Chrome không chạy 1 process duy nhất — nó tự nhân bản thành hàng chục process
+con (`--type=renderer/utility/gpu/...`), mỗi process có vùng nhớ riêng. Nếu chỉ dùng cờ
+`g_connectedToUnknownAddress` (sống trong 1 process), thì process A kết nối địa chỉ lạ
+nhưng process B (anh em, cùng gốc Chrome) mở file lại KHÔNG bị chặn, vì B không biết gì
+về việc A đã kết nối.
+
+Cách giải quyết: mọi process tự tính ra "PID gốc" của nhóm (`GetRootAncestorPid` — đi
+ngược lên cây cha-con qua `NtQueryInformationProcess`, dừng khi gặp process cha KHÁC tên
+file .exe), rồi dùng PID gốc đó làm tên 1 vùng nhớ dùng chung giữa các process
+(`CreateFileMappingW`/`OpenFileMappingW`, tên dạng `Local\NetMonitor07_Shared_<PID gốc>`,
+đồng bộ bằng 1 Mutex cùng tên). Process nào kết nối địa chỉ lạ sẽ ghi cờ vào đó; process
+nào muốn mở file sẽ tự tính PID gốc của mình rồi tra đúng vùng nhớ đó — nhờ vậy mọi
+process cùng gốc đều dùng chung 1 trạng thái, bất kể process nào trong nhóm thực sự kết
+nối.
+
+**Cảnh báo bảo mật (đã biết, chấp nhận cho mục đích demo/test)**: vùng nhớ dùng chung này
+đặt tên có thể đoán được (chứa PID, ai xem Task Manager cũng thấy) và KHÔNG giới hạn
+quyền truy cập — bất kỳ process nào cùng phiên đăng nhập Windows (không chỉ Chrome) đều
+mở được tên đó và đọc/ghi đè. Đây là giới hạn thật của Windows: ranh giới an ninh là theo
+**user**, không phải theo **process** — không có cách IPC nào ở mức user-mode tránh được
+hoàn toàn trừ khi dùng kernel driver (quá lớn so với phạm vi ví dụ này). Kẻ tấn công cùng
+user hoàn toàn có thể tự xóa cờ đánh dấu của chính mình để qua mặt cơ chế chặn.
+
+Test: `netfiletest.exe spawnchild <hookdll.dll> <host> <port> <file>` — tự kết nối tới
+host:port rồi tự spawn 1 process con **cùng tên exe** (dùng
+`DetourCreateProcessWithDllsW` để con cũng được tiêm DLL ngay từ đầu, giống cách Chrome
+tự nhân bản chính nó), con chỉ thử mở file, không hề tự kết nối gì — xác nhận con vẫn bị
+chặn nhờ cờ của cha.
+
 ## Việc chưa làm (hướng mở rộng)
 
-- Chưa hook `getaddrinfo`/`GetAddrInfoW` để log tên domain được tra cứu trước khi
-  connect bằng IP — hữu ích khi muốn biết tên miền thay vì chỉ IP, nhưng không phải
-  app nào cũng gọi DNS qua hàm này (một số tự cache hoặc dùng DNS-over-HTTPS riêng).
 - Chưa làm được việc so khớp nội dung file cụ thể với dữ liệu gửi đi (xem mục giới hạn
   ở trên) — cần hook thêm `ReadFile`/`NtReadFile` để lưu lại buffer đã đọc từ file, rồi
   so khớp với buffer truyền vào `send`/`WSASend`, hoạt động được dù có TLS vì so khớp

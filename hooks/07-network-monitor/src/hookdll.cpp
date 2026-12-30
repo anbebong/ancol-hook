@@ -67,6 +67,132 @@ static __declspec(thread) bool t_inLog = false;
 static wchar_t g_logPath[MAX_PATH] = {0};
 static wchar_t g_procName[MAX_PATH] = L"?";
 
+// ============================================================================
+// Ghep nhom process cha-con (vd Chrome: 1 process goc + hang chuc process con
+// --type=renderer/utility/...) de cung chia se 1 trang thai "da ket noi toi dia chi la" -
+// khong thi process A ket noi, process B (anh em cung goc) mo file se KHONG bi chan vi co
+// nho g_connectedToUnknownAddress chi song trong TUNG process rieng (vung nho rieng biet).
+//
+// Lay PID GOC: di nguoc len cay cha-con qua NtQueryInformationProcess(InheritedFromUnique
+// ProcessId), dung lai khi gap process cha KHAC TEN file .exe - tat ca process con cung
+// goc se tu tinh ra CUNG 1 PID goc ma KHONG CAN truyen gi cho nhau (PID goc dung lam ten
+// vung nho chung, xem SharedMarkState ben duoi).
+//
+// CANH BAO BAO MAT (da trao doi ro voi nguoi dung): vung nho chung nay dung ten co the doan
+// duoc (chua PID, vd "Local\NetMonitor07_Shared_2068") va KHONG gioi han quyen truy cap -
+// bat ky process nao CUNG phien dang nhap (khong rieng gi Chrome) deu co the mo duoc ten
+// nay va doc/ghi de len. Day la gioi han THAT cua Windows (ranh gioi an ninh la theo USER,
+// khong phai theo PROCESS) - CHI dung de minh hoa co che ghep nhom, KHONG phai giai phap
+// chong duoc ke tan cong co chu dich.
+// ============================================================================
+
+// winternl.h trong Windows SDK chi khai bao PROCESS_BASIC_INFORMATION dang "rut gon" (field
+// InheritedFromUniqueProcessId bi an duoi ten Reserved3) - tu khai bao lai day du de lay dung
+// PID cha.
+struct FullProcessBasicInformation {
+    PVOID Reserved1;
+    PVOID PebBaseAddress;
+    PVOID Reserved2[2];
+    ULONG_PTR UniqueProcessId;
+    ULONG_PTR InheritedFromUniqueProcessId;
+};
+
+static DWORD GetParentPid(DWORD pid)
+{
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return 0;
+    FullProcessBasicInformation pbi = {0};
+    ULONG retLen = 0;
+    NTSTATUS st = NtQueryInformationProcess(h, ProcessBasicInformation, &pbi, sizeof(pbi), &retLen);
+    CloseHandle(h);
+    if (st != 0) return 0;
+    return (DWORD)pbi.InheritedFromUniqueProcessId;
+}
+
+static bool GetProcessImageBaseName(DWORD pid, wchar_t* outName, size_t outCch)
+{
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return false;
+    wchar_t path[MAX_PATH];
+    DWORD size = MAX_PATH;
+    BOOL ok = QueryFullProcessImageNameW(h, 0, path, &size);
+    CloseHandle(h);
+    if (!ok) return false;
+    wchar_t* slash = wcsrchr(path, L'\\');
+    wcsncpy_s(outName, outCch, slash ? slash + 1 : path, outCch - 1);
+    return true;
+}
+
+// Tra ve PID GOC cua process hien tai - di nguoc len toi khi het gap process cha CUNG TEN
+// file .exe (toi da 16 lan, tranh vong lap neu du lieu PID bi tai su dung/loi).
+static DWORD GetRootAncestorPid()
+{
+    DWORD current = GetCurrentProcessId();
+    for (int i = 0; i < 16; i++) {
+        DWORD parent = GetParentPid(current);
+        if (parent == 0) break;
+        wchar_t parentName[MAX_PATH];
+        if (!GetProcessImageBaseName(parent, parentName, _countof(parentName))) break;
+        if (_wcsicmp(parentName, g_procName) != 0) break;
+        current = parent;
+    }
+    return current;
+}
+
+struct SharedMarkState {
+    volatile LONG marked;
+    wchar_t address[64];
+};
+
+// Ghi "da ket noi toi dia chi la" vao vung nho CHUNG cho ca nhom (ten gan voi rootPid) -
+// goi khi BAT KY process nao trong nhom ket noi/gui du lieu toi dia chi la.
+static void TryMarkSharedState(DWORD rootPid, const wchar_t* address)
+{
+    wchar_t mutexName[64], mapName[64];
+    swprintf_s(mutexName, L"Local\\NetMonitor07_Mutex_%lu", rootPid);
+    swprintf_s(mapName, L"Local\\NetMonitor07_Shared_%lu", rootPid);
+
+    HANDLE hMutex = CreateMutexW(nullptr, FALSE, mutexName);
+    if (!hMutex) return;
+    WaitForSingleObject(hMutex, INFINITE);
+
+    // KHONG CloseHandle(hMap) - neu dong het moi handle, Windows HUY NGAY vung nho dung
+    // chung (vi no chi backing bang pagefile, khong phai file that) du dang dat ten, nen cac
+    // process con spawn SAU se mo khong thay gi. Co y "ro ri" handle toi khi process tu thoat
+    // (OS tu dong giai phong luc do) de vung nho song du lau cho ca nhom con dang chay.
+    HANDLE hMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(SharedMarkState), mapName);
+    if (hMap) {
+        SharedMarkState* p = (SharedMarkState*)MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(SharedMarkState));
+        if (p) {
+            if (InterlockedExchange(&p->marked, 1) == 0) {
+                wcsncpy_s(p->address, _countof(p->address), address, _countof(p->address) - 1);
+            }
+            UnmapViewOfFile(p);
+        }
+    }
+    ReleaseMutex(hMutex);
+    CloseHandle(hMutex);
+}
+
+// Doc vung nho CHUNG cho nhom (rootPid) xem co process nao trong nhom DA danh dau chua -
+// goi tu BAT KY process nao trong nhom khi can kiem tra co bi chan mo file hay khong.
+static bool IsSharedStateMarked(DWORD rootPid, wchar_t* outAddress, size_t outCch)
+{
+    wchar_t mapName[64];
+    swprintf_s(mapName, L"Local\\NetMonitor07_Shared_%lu", rootPid);
+    HANDLE hMap = OpenFileMappingW(FILE_MAP_READ, FALSE, mapName);
+    if (!hMap) return false;
+    SharedMarkState* p = (SharedMarkState*)MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, sizeof(SharedMarkState));
+    bool marked = false;
+    if (p) {
+        marked = (p->marked != 0);
+        if (marked && outAddress) wcsncpy_s(outAddress, outCch, p->address, outCch - 1);
+        UnmapViewOfFile(p);
+    }
+    CloseHandle(hMap);
+    return marked;
+}
+
 // CHE DO loc dia chi, doc tu dong dau tien "MODE:..." trong trusted_ips.txt (khong phan
 // biet hoa/thuong, bo qua neu khong co dong nay - mac dinh WHITELIST de giu nguyen hanh vi
 // cu, khong pha vi du da co):
@@ -439,6 +565,13 @@ static void CheckAndMarkUnknownAddress(const sockaddr* sa, const wchar_t* apiNam
         wcsncpy_s(g_unknownAddress, addrStr, _countof(g_unknownAddress) - 1);
         LogLine(L"%s - ket noi toi DIA CHI LA %s - process nay tu gio bi gioi han (khong duoc mo/doc file), pid=%lu\n",
                  apiName, addrStr, GetCurrentProcessId());
+
+        // LUON ghi vao vung nho chung (du chinh process nay la goc cua nhom hay khong) - cac
+        // process con duoc spawn SAU se tu tinh ra dung PID goc nay va tra duoc trang thai.
+        DWORD rootPid = GetRootAncestorPid();
+        TryMarkSharedState(rootPid, addrStr);
+        LogLine(L"%s - da ghi danh dau vao nhom chung (root pid=%lu) - moi process con/anh em cung nhom cung bi gioi han\n",
+                 apiName, rootPid);
     }
 }
 
@@ -524,7 +657,12 @@ NTSTATUS NTAPI DetourNtCreateFile(
     ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions,
     PVOID EaBuffer, ULONG EaLength)
 {
-    if (g_connectedToUnknownAddress && (DesiredAccess & (FILE_READ_DATA | GENERIC_READ))) {
+    wchar_t sharedAddr[64] = {0};
+    bool markedBySharedGroup = !g_connectedToUnknownAddress &&
+        IsSharedStateMarked(GetRootAncestorPid(), sharedAddr, _countof(sharedAddr));
+
+    if ((g_connectedToUnknownAddress || markedBySharedGroup) &&
+        (DesiredAccess & (FILE_READ_DATA | GENERIC_READ))) {
         wchar_t path[MAX_PATH];
         GetPathForLog(ObjectAttributes, path, _countof(path));
 
@@ -534,9 +672,10 @@ NTSTATUS NTAPI DetourNtCreateFile(
                                 dlp::MatchesForbiddenFileName(g_cfg, dlp::FileNameOnly(path));
 
         if (inProtectedZone) {
-            LogLine(L"BLOCKED NtCreateFile (mo/doc file) - process da ket noi toi dia chi la %s, "
+            const wchar_t* reportAddr = g_connectedToUnknownAddress ? g_unknownAddress : sharedAddr;
+            LogLine(L"BLOCKED NtCreateFile (mo/doc file) - process %s da ket noi toi dia chi la %s, "
                      L"khong cho mo/doc file trong vung bao ve \"%s\" pid=%lu\n",
-                     g_unknownAddress, path, GetCurrentProcessId());
+                     markedBySharedGroup ? L"(trong cung nhom)" : L"nay", reportAddr, path, GetCurrentProcessId());
             if (IoStatusBlock) { IoStatusBlock->Status = STATUS_ACCESS_DENIED; IoStatusBlock->Information = 0; }
             return STATUS_ACCESS_DENIED;
         }

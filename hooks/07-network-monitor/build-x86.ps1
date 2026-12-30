@@ -39,7 +39,7 @@ function Invoke-ClBuild32 {
 
 Invoke-ClBuild32 "/LD /EHsc /I `"$detoursInc`" `"$hookSrc`" /link /LIBPATH:`"$detoursLib`" detours.lib ws2_32.lib"
 Invoke-ClBuild32 "/EHsc `"$testSrc`" /link ws2_32.lib"
-Invoke-ClBuild32 "/EHsc `"$fileTestSrc`" /link ws2_32.lib"
+Invoke-ClBuild32 "/EHsc /I `"$detoursInc`" `"$fileTestSrc`" /link /LIBPATH:`"$detoursLib`" detours.lib ws2_32.lib"
 
 Copy-Item (Join-Path $detoursBin "withdll.exe") $bin -Force
 

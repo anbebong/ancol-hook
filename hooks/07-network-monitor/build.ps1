@@ -20,6 +20,6 @@ Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
     "/EHsc `"$testSrc`" /link ws2_32.lib"
 
 Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
-    "/EHsc `"$fileTestSrc`" /link ws2_32.lib"
+    "/EHsc /I `"$detoursInc`" `"$fileTestSrc`" /link /LIBPATH:`"$detoursLib`" detours.lib ws2_32.lib"
 
 Write-Host "OK: $bin\hookdll.dll, $bin\nettest.exe, $bin\netfiletest.exe"
