@@ -43,6 +43,16 @@ dụ vẫn chạy được ngay cả khi chưa tạo file cấu hình.
 `02-copy-saveas`, `06-delete-rename` **chưa chuyển sang dùng module này**, vẫn hardcode
 `kBlockedKeyword` — xem `hooks/MEMORY.md`.
 
+### Hook MỚI (sau `all-in-one`): dùng `unified_config.h`, không dùng module này
+
+`dlp_config.h` (module này) giữ nguyên **chỉ để các hook cũ đã wire sẵn** (`05-printing`,
+`08-drag-drop`) tiếp tục chạy — không sửa thêm. Hook mới viết sau `all-in-one` **dùng
+`unified_config.h`** (gộp `DIR:` + nhãn `dlp_label` + `IPMODE:`/`IP:` vào 1 file
+`dlp_config.txt` duy nhất, có cơ chế tự nạp lại khi đang chạy — xem
+`all-in-one/README.md` và `11-reload-config/DESIGN.md`), **không dùng** `KEYWORD:`/
+`FILE:`/`FILENAME:` nữa - `all-in-one` đã bỏ hẳn 2 rule này (không còn call site nào gọi
+`ContainsForbiddenKeyword`/`MatchesForbiddenFileName`), chỉ còn `DIR:` + nhãn.
+
 ### Vì sao chưa làm IPC (hỏi 1 Master-Controller qua named pipe) ngay
 
 File cấu hình đơn giản, đọc 1 lần lúc `DLL_PROCESS_ATTACH`, không cần sửa code mỗi process

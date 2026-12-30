@@ -1,5 +1,5 @@
 // Tool test RIENG cho reload config: goi CopyFileW(argv[1] -> argv[2]) lap lai dinh ky -
-// dung de kiem chung reload cua FILE:/DIR: (IsForbiddenPathSafe trong file_guard.cpp's
+// dung de kiem chung reload cua DIR: (IsForbiddenPathSafe trong file_guard.cpp's
 // DetourCopyFileW), vi day la kieu "ngay file hien tai" (khong sticky), phan anh TRUC TIEP
 // gia tri cau hinh dang dung moi lan goi - khac voi mo file don thuan (duoc phep, chi
 // TrackIfForbidden() sticky ngam, khong the quan sat qua exit code/OK-BLOCKED don gian).

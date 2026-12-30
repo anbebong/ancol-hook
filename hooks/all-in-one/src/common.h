@@ -40,8 +40,7 @@ bool IsForbiddenPathSafe(const wchar_t* rawPath, wchar_t* outNormalized, size_t 
 
 // Cho maindll.cpp ghi log luc attach - CHI de hien thi, KHONG dung cho logic chan (dung
 // IsFileSensitive/IsForbiddenPathSafe).
-void Config_GetCounts(size_t* outFiles, size_t* outDirs, size_t* outFilenames,
-                       size_t* outKeywords, size_t* outIps, size_t* outCidrs, size_t* outDomains);
+void Config_GetCounts(size_t* outDirs, size_t* outIps, size_t* outCidrs, size_t* outDomains);
 
 // network_guard dang ky de nhan cau hinh IP MOI NHAT (IPMODE:/IP: trong dlp_config.txt)
 // moi khi nap thanh cong - KE CA lan dau luc Common_Init (goi callback NGAY neu da co san
@@ -58,7 +57,7 @@ bool HasRealContentReadAccess(ACCESS_MASK desiredAccess);
 // DINH NGHIA DUY NHAT cho "file nay co nhay cam hay khong" - dung CHUNG cho MOI noi can
 // xac dinh doi tuong (ca kieu ap dung "ngay file hien tai" nhu CopyFileW/chan doc sau khi
 // ket noi mang la, LAN kieu "sticky ca process" qua TrackIfForbidden/TrackLabelIfHigh o
-// duoi). Mot file la nhay cam neu THOA 1 TRONG 2: nam trong vung cam (FILE:/DIR: trong
+// duoi). Mot file la nhay cam neu THOA 1 TRONG 2: nam trong vung cam (DIR: trong
 // dlp_config.txt - khong can xet nhan) HOAC co nhan (dlp_label) muc do >= nguong chan.
 // outNormalized luon duoc dien (chuan hoa duong dan), ke ca khi tra ve false, de dung tiep
 // cho log/so sanh.

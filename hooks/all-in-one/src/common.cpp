@@ -71,11 +71,6 @@ static ucfg::UnifiedConfig* ParseConfigFresh(bool* ok)
     ucfg::UnifiedConfig* cfg = new ucfg::UnifiedConfig();
     *ok = ucfg::LoadUnified(g_dllDir, *cfg);
     if (!*ok) {
-        cfg->file.keywords.push_back(L"anpt");
-        wchar_t defaultFile[MAX_PATH];
-        wcscpy_s(defaultFile, g_dllDir);
-        wcscat_s(defaultFile, L"anpt.txt");
-        cfg->file.files.push_back(defaultFile);
         cfg->file.dirs.push_back(g_dllDir);
     }
     return cfg;
@@ -118,9 +113,8 @@ void Config_MaybeReload()
     ReleaseSRWLockExclusive(&g_cfgLock);
     delete old;
 
-    LogLine(L"RELOAD config - DA AP DUNG: %zu file, %zu dir, %zu filename, %zu keyword, %zu ip, %zu cidr, %zu domain (mode=%s)\n",
-             fresh->file.files.size(), fresh->file.dirs.size(), fresh->file.filenames.size(),
-             fresh->file.keywords.size(), fresh->ips.size(), fresh->cidrs.size(), fresh->domains.size(),
+    LogLine(L"RELOAD config - DA AP DUNG: %zu dir, %zu ip, %zu cidr, %zu domain (mode=%s)\n",
+             fresh->file.dirs.size(), fresh->ips.size(), fresh->cidrs.size(), fresh->domains.size(),
              fresh->ipBlacklist ? L"BLACKLIST" : L"WHITELIST");
 
     if (g_ipConfigCallback) g_ipConfigCallback(*fresh);
@@ -135,15 +129,11 @@ bool IsForbiddenPathSafe(const wchar_t* rawPath, wchar_t* outNormalized, size_t 
     return forbidden;
 }
 
-void Config_GetCounts(size_t* outFiles, size_t* outDirs, size_t* outFilenames,
-                       size_t* outKeywords, size_t* outIps, size_t* outCidrs, size_t* outDomains)
+void Config_GetCounts(size_t* outDirs, size_t* outIps, size_t* outCidrs, size_t* outDomains)
 {
     AcquireSRWLockShared(&g_cfgLock);
     ucfg::UnifiedConfig* cfg = g_cfgPtr;
-    if (outFiles) *outFiles = cfg ? cfg->file.files.size() : 0;
     if (outDirs) *outDirs = cfg ? cfg->file.dirs.size() : 0;
-    if (outFilenames) *outFilenames = cfg ? cfg->file.filenames.size() : 0;
-    if (outKeywords) *outKeywords = cfg ? cfg->file.keywords.size() : 0;
     if (outIps) *outIps = cfg ? cfg->ips.size() : 0;
     if (outCidrs) *outCidrs = cfg ? cfg->cidrs.size() : 0;
     if (outDomains) *outDomains = cfg ? cfg->domains.size() : 0;

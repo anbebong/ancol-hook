@@ -42,7 +42,7 @@ Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
 Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
     "/EHsc /Zi /I `"$detoursInc`" `"$netTestSrc`" /link /DEBUG /LIBPATH:`"$detoursLib`" detours.lib ws2_32.lib"
 
-# copytest.exe - cong cu test rieng cho co che reload cua FILE:/DIR: (goi CopyFileW lap
+# copytest.exe - cong cu test rieng cho co che reload cua DIR: (goi CopyFileW lap
 # lai, kieu "ngay file hien tai" - xem chu thich dau file test\copytest.cpp).
 Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
     "/EHsc /Zi `"$copyTestSrc`" /link /DEBUG"

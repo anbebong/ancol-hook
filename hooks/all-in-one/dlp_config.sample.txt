@@ -1,48 +1,11 @@
-# Mau file cau hinh GOP cho all-in-one (hooks/common/unified_config.h) - gop ca phan
-# file/thu muc/ten/tu khoa (dinh dang cu, dlp_config.h) LAN phan IP tin cay (IPMODE:/IP:,
-# truoc day nam o trusted_ips.txt rieng - file mau cu (trusted_ips.sample.txt) da bi xoa).
-# Copy file nay thanh "dlp_config.txt", dat CUNG THU MUC voi maindll.dll.
-#
-# Dong trong va dong bat dau bang '#' bi bo qua. Sua file nay trong luc process dang chay
-# se duoc TU DONG NAP LAI (khong can restart) trong toi da ~30s - xem
-# hooks/11-reload-config/DESIGN.md de biet chi tiet co che/gioi han.
+# Copy thanh "dlp_config.txt", dat cung thu muc voi maindll.dll. Tu dong nap lai khi sua,
+# khong can restart (~30s).
 
-# So khop TU KHOA trong 1 chuoi (ten file, ten job in...), khong phan biet hoa/thuong,
-# so khop con (substring).
-KEYWORD:anpt
-
-# Chan DUNG file tai duong dan tuyet doi nay.
-FILE:E:\duong\dan\day\du\toi\anpt.txt
-
-# Chan MOI file nam trong thu muc nay (va thu muc con).
 DIR:E:\duong\dan\thu_muc_bao_ve
-
-# Chan file co DUNG TEN nay, bo qua duong dan (so khop ca cum, khong phai substring).
-FILENAME:anpt.txt
-FILENAME:confidential.docx
-
-# --- Phan IP tin cay (moi, gop tu trusted_ips.txt cu) ---
-# Moi dong IP: 1 dia chi, 1 dai CIDR (x.x.x.x/nn), hoac 1 ten mien (tu resolve ra IP luc
-# nap/nap lai). IPMODE:WHITELIST (mac dinh neu khong ghi) = danh sach duoc PHEP, con lai
-# BI CHAN. IPMODE:BLACKLIST = danh sach BI CHAN, con lai duoc PHEP.
-#
-# CANH BAO: KHONG dung CIDR rong cho IPMODE:WHITELIST - cac dich vu cloud (vd Google
-# Cloud) cho khach hang thue server CHUNG dai IP voi dich vu chinh, whitelist ca dai se vo
-# tinh tin tuong luon may chu cua ke xau neu ho thue IP trong dai do. CIDR chi an toan khi
-# dung o IPMODE:BLACKLIST (chan rong hon khong co hai).
-#
-# Danh sach IP duoi day LA DU LIEU CHINH THUC, lay tu:
-#   Google:   https://www.gstatic.com/ipranges/goog.json  (lay ngay 2026-12-30)
-#   Telegram: https://core.telegram.org/resources/cidr.txt (lay ngay 2026-12-30)
-# Cac dich vu nay doi IP/CDN lien tuc nen can TU TAI LAI tu 2 URL tren dinh ky de cap nhat.
-#
-# Facebook/Meta va Zalo/VNG KHONG cong bo chinh thuc dai IP - khong co du lieu dang tin cay
-# de dien vao day. Co the tra gan dung qua ASN (vd Facebook la AS32934, xem bgp.he.net/
-# AS32934#_prefixes) nhung khong dam bao day du/chinh xac bang nguon chinh thuc nhu tren.
 
 IPMODE:BLACKLIST
 
-# --- Google (132 dai IPv4 chinh thuc) ---
+# Google
 IP:8.8.4.0/24
 IP:8.8.8.0/24
 IP:8.34.208.0/20
@@ -176,7 +139,7 @@ IP:216.73.80.0/20
 IP:216.239.32.0/19
 IP:216.252.220.0/22
 
-# --- Telegram (chinh thuc, ca IPv4 va IPv6) ---
+# Telegram
 IP:91.108.56.0/22
 IP:91.108.4.0/22
 IP:91.108.8.0/22

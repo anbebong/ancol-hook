@@ -30,11 +30,15 @@ test/
 ```
 
 `hooks/common/unified_config.h` (MOI, dung chung voi `hooks/11-reload-config`, KHONG dung
-chung voi cac hook 01-10 khac): gop dinh dang file-rule cu (`FILE:`/`DIR:`/`FILENAME:`/
-`KEYWORD:`, tai su dung `dlp::Config`) voi ip-rule moi (`IPMODE:`/`IP:`, ho tro IP/CIDR/ten
-mien) thanh **1 file `dlp_config.txt` duy nhat** - **khong con `trusted_ips.txt` rieng
-nua**. `common.cpp` quan ly 1 `UnifiedConfig*` DUY NHAT, **tu dong nap lai khi dang chay**
-(khong can restart process) - xem thiet ke day du trong `hooks/11-reload-config/DESIGN.md`.
+chung voi cac hook 01-10 khac): gop `DIR:` (thu muc bao ve, tai su dung `dlp::Config`) voi
+ip-rule moi (`IPMODE:`/`IP:`, ho tro IP/CIDR/ten mien) thanh **1 file `dlp_config.txt` duy
+nhat** - **khong con `trusted_ips.txt` rieng nua**. **Doi tuong bao ve cua all-in-one chi
+co 2 loai: thu muc bao ve (`DIR:`) va nhan (`dlp_label`)** - `FILE:`/`KEYWORD:`/`FILENAME:`
+tuy van duoc `dlp_config.h` parse (dung chung kieu `dlp::Config` voi cac hook 01-10 cu)
+nhung **khong co call site nao dung toi trong all-in-one**, ghi vao file cau hinh se khong
+co tac dung gi. `common.cpp` quan ly 1 `UnifiedConfig*` DUY NHAT, **tu dong nap lai khi
+dang chay** (khong can restart process) - xem thiet ke day du trong
+`hooks/11-reload-config/DESIGN.md`.
 
 Moi file `.cpp` trong `src/` bien dich chung vao **1 DLL duy nhat** (`maindll.dll`, xem
 `build.ps1`/`build-x86.ps1` liet ke day du cac file), khong phai nhieu DLL rieng. Muon sua
@@ -131,13 +135,8 @@ moi loai process.
 file (`hooks/common/dlp_label.h`):
 
 ```
-# Phan file/thu muc bao ve (dinh dang cu, tai su dung dlp::Config)
-FILE:C:\duong\dan\day\du\secret.txt
 DIR:C:\duong\dan\thu_muc_bao_ve
-FILENAME:ten_file_bat_ky.txt
-KEYWORD:tu_khoa
 
-# Phan IP tin cay (moi, gop tu trusted_ips.txt cu)
 IPMODE:WHITELIST          (hoac BLACKLIST, mac dinh WHITELIST neu khong ghi)
 IP:8.8.8.8
 IP:192.168.1.0/24
@@ -149,9 +148,9 @@ copy file mau trong thu muc nay thanh ten that roi dat CUNG THU MUC voi `maindll
 ```powershell
 Copy-Item dlp_config.sample.txt bin\dlp_config.txt
 ```
-Khong co `dlp_config.txt` thi dung vung bao ve mac dinh hardcode trong code (tu khoa
-`anpt`, file `anpt.txt` canh DLL, va chinh thu muc chua DLL), phan IP mac dinh che do
-WHITELIST, chi tin loopback/LAN rieng (moi dia chi cong khai khac deu bi coi la "la").
+Khong co `dlp_config.txt` thi dung vung bao ve mac dinh hardcode trong code (chinh thu
+muc chua DLL duoc coi la thu muc bao ve), phan IP mac dinh che do WHITELIST, chi tin
+loopback/LAN rieng (moi dia chi cong khai khac deu bi coi la "la").
 
 **Tu dong nap lai khi dang chay, KHONG can restart process**: sua `dlp_config.txt` xong,
 process da inject DLL se tu phat hien va ap dung trong vong toi da **~30 giay**
@@ -177,33 +176,35 @@ thu muc do la noi thiet ke + test RIENG co che nay truoc khi ap dung vao day.
   khong bi anh huong (xem gioi han o tren). Thu chup bang Win+Shift+S de kiem tra.
 
 - **Network (chan mo file khi ket noi dia chi la)**: dung `test\netfiletest.cpp` (build ra
-  `bin\netfiletest.exe`), cung thu muc voi `maindll.dll` sau khi build. Can 2 file trong
-  `bin\` (dinh dang gop, xem `dlp_config.sample.txt` de biet cu phap day du):
+  `bin\netfiletest.exe`), cung thu muc voi `maindll.dll` sau khi build. Can 1 thu muc con
+  bao ve + 2 file trong `bin\` (dinh dang gop, xem `dlp_config.sample.txt` de biet cu phap
+  day du):
   ```
-  dlp_config.txt   ->  FILE:secret.txt
-                        IPMODE:WHITELIST   (co the bo qua dong nay - mac dinh da la WHITELIST)
-  secret.txt       ->  (noi dung bat ky, vd "noi dung bi mat")
+  dlp_config.txt       ->  DIR:<duong dan tuyet doi toi bin\protected\>
+                            IPMODE:WHITELIST   (co the bo qua dong nay - mac dinh da la WHITELIST)
+  protected\secret.txt ->  (noi dung bat ky, vd "noi dung bi mat")
   ```
   Chay qua `cmd /c` (KHONG goi thang tu Git Bash - bash nuot mat co `/d:...` cua `withdll.exe`
   thanh duong dan, lam no bao sai cu phap):
   ```powershell
-  cmd /c '..\..\..\Detours\bin.X64\withdll.exe /d:maindll.dll netfiletest.exe 8.8.8.8 53 secret.txt'
+  cmd /c '..\..\..\Detours\bin.X64\withdll.exe /d:maindll.dll netfiletest.exe 8.8.8.8 53 protected\secret.txt'
   ```
-  Ket qua mong doi: `netfiletest.exe` in ra `Khong mo/doc duoc file "secret.txt", error=5`, va
+  Ket qua mong doi: `netfiletest.exe` in ra `Khong mo/doc duoc file "protected\secret.txt", error=5`, va
   `hook_log.txt` co dong `BLOCKED NtCreateFile ... secret.txt`.
 
   **Test process con/chau (ghep nhom cha-con, mo phong Chrome)**: dung mode `spawnchain` -
   process GOC tu ket noi dia chi la, cac process con/chau SAU do (KHONG tu ket noi gi) van
   phai bi chan khi mo file, nho tu tinh ra chung 1 PID goc va doc duoc shared memory chung:
   ```powershell
-  cmd /c '..\..\..\Detours\bin.X64\withdll.exe /d:maindll.dll netfiletest.exe spawnchain maindll.dll 8.8.8.8 53 secret.txt 3'
+  cmd /c '..\..\..\Detours\bin.X64\withdll.exe /d:maindll.dll netfiletest.exe spawnchain maindll.dll 8.8.8.8 53 protected\secret.txt 3'
   ```
   (tham so cuoi `3` = do sau chuoi process, co the doi). Ket qua mong doi: dong cuoi cung
-  trong output la `[CON] Khong mo/doc duoc file "secret.txt", error=5` - tuc process o cap
-  SAU CUNG (khong he tu connect) van bi chan, va `hook_log.txt` co dong `BLOCKED NtCreateFile`
-  voi `pid` cua DUNG process cap cuoi do (khac pid cua process goc da connect).
+  trong output la `[CON] Khong mo/doc duoc file "protected\secret.txt", error=5` - tuc
+  process o cap SAU CUNG (khong he tu connect) van bi chan, va `hook_log.txt` co dong
+  `BLOCKED NtCreateFile` voi `pid` cua DUNG process cap cuoi do (khac pid cua process goc
+  da connect).
 
-  Don file cau hinh/test (`dlp_config.txt`, `secret.txt`, `hook_log.txt`) trong `bin\` sau
+  Don file cau hinh/test (`dlp_config.txt`, `protected\`, `hook_log.txt`) trong `bin\` sau
   khi test xong - cac file nay KHONG duoc commit vao git.
 
 - **Tu dong nap lai config (khong restart)**: dung `test\copytest.cpp` (build ra
@@ -211,9 +212,10 @@ thu muc do la noi thiet ke + test RIENG co che nay truoc khi ap dung vao day.
   thao tac nhieu lan, cho phep sua `dlp_config.txt` GIUA CHUNG de quan sat hanh vi tu doi
   ma khong can khoi dong lai process:
   ```powershell
-  # vi du voi copytest: secret.txt dang bi cam -> DENIED, sua dlp_config.txt giua chung
-  # (doi FILE:secret.txt -> FILE:ten_khac.txt) -> vai chuc giay sau tu chuyen sang OK
-  cmd /c '..\..\..\Detours\bin.X64\withdll.exe /d:maindll.dll copytest.exe secret.txt dest.txt 1 15'
+  # vi du voi copytest: protected\secret.txt dang bi cam -> DENIED, sua dlp_config.txt
+  # giua chung (xoa dong DIR:...\protected\, hoac doi sang thu muc khac) -> vai chuc giay
+  # sau tu chuyen sang OK
+  cmd /c '..\..\..\Detours\bin.X64\withdll.exe /d:maindll.dll copytest.exe protected\secret.txt dest.txt 1 15'
   ```
   `hook_log.txt` se co dong `RELOAD config - phat hien timestamp doi...` roi
   `RELOAD config - DA AP DUNG: ...` dung luc config duoc ap dung. Xem

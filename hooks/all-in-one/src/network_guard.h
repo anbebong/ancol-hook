@@ -1,5 +1,5 @@
 // Chan mo/doc file trong vung cam (dlp_config) SAU KHI process (hoac ca nhom cha-con cung
-// ten .exe, vd Chrome) da ket noi toi 1 DIA CHI LA (xem trusted_ips.txt, MODE:WHITELIST/
+// ten .exe, vd Chrome) da ket noi toi 1 DIA CHI LA (xem dlp_config.txt, IPMODE:WHITELIST/
 // BLACKLIST) - gop tu hooks/07-network-monitor/src/hookdll.cpp, dua ve dung pattern tach
 // file cua thu muc nay.
 //

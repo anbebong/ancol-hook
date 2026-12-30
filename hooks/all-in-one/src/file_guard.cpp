@@ -187,7 +187,7 @@ static BOOL WINAPI DetourCloseHandle(HANDLE h)
 // IsProcessRestricted() (kieu "sticky" - ap dung cho ca process khi DA TUNG mo file nhay
 // cam, dung cho in/clipboard/chup man hinh/Save As o NtCreateFile ben tren), o day la kieu
 // "ngay file hien tai": chan NEU chinh file nguon cua lenh CopyFileW/CopyFileExW nam trong
-// vung cam cau hinh (IsForbiddenPath - FILE:/DIR:, KHONG xet nhan - day la kiem soat theo
+// vung cam cau hinh (IsForbiddenPath - DIR:, KHONG xet nhan - day la kiem soat theo
 // VI TRI luu tru, khac voi nhan la phan loai NOI DUNG) MA dich khong phai - cho phep copy/
 // save-as qua lai BINH THUONG giua cac file khong nam trong vung cam, ke ca khi process
 // dang bi restricted vi ly do khac.
