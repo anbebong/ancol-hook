@@ -1,21 +1,193 @@
-# Mau file cau hinh cho hooks/common/dlp_config.h. Copy file nay thanh "dlp_config.txt"
-# va dat CUNG THU MUC voi hookdll.dll (vd 05-printing/bin/dlp_config.txt) de ghi de danh
-# sach mac dinh hardcode trong code. Xem chi tiet dinh dang trong dlp_config.h.
+# Mau file cau hinh GOP cho all-in-one (hooks/common/unified_config.h) - gop ca phan
+# file/thu muc/ten/tu khoa (dinh dang cu, dlp_config.h) LAN phan IP tin cay (IPMODE:/IP:,
+# truoc day nam o trusted_ips.txt rieng - file mau cu (trusted_ips.sample.txt) da bi xoa).
+# Copy file nay thanh "dlp_config.txt", dat CUNG THU MUC voi maindll.dll.
 #
-# Dong trong va dong bat dau bang '#' bi bo qua.
+# Dong trong va dong bat dau bang '#' bi bo qua. Sua file nay trong luc process dang chay
+# se duoc TU DONG NAP LAI (khong can restart) trong toi da ~30s - xem
+# hooks/11-reload-config/DESIGN.md de biet chi tiet co che/gioi han.
 
 # So khop TU KHOA trong 1 chuoi (ten file, ten job in...), khong phan biet hoa/thuong,
-# so khop con (substring). Dung cho 01-file-open, 02-copy-saveas, 05-printing (ten job),
-# 06-delete-rename.
+# so khop con (substring).
 KEYWORD:anpt
 
-# Chan DUNG file tai duong dan tuyet doi nay. Dung cho 05-printing (theo file that dang mo).
+# Chan DUNG file tai duong dan tuyet doi nay.
 FILE:E:\duong\dan\day\du\toi\anpt.txt
 
 # Chan MOI file nam trong thu muc nay (va thu muc con).
 DIR:E:\duong\dan\thu_muc_bao_ve
 
-# Chan file co DUNG TEN nay, bo qua duong dan (so khop ca cum, khong phai substring) -
-# dung cho 08-drag-drop (khong biet truoc file se nam o dau khi bi keo-tha).
+# Chan file co DUNG TEN nay, bo qua duong dan (so khop ca cum, khong phai substring).
 FILENAME:anpt.txt
 FILENAME:confidential.docx
+
+# --- Phan IP tin cay (moi, gop tu trusted_ips.txt cu) ---
+# Moi dong IP: 1 dia chi, 1 dai CIDR (x.x.x.x/nn), hoac 1 ten mien (tu resolve ra IP luc
+# nap/nap lai). IPMODE:WHITELIST (mac dinh neu khong ghi) = danh sach duoc PHEP, con lai
+# BI CHAN. IPMODE:BLACKLIST = danh sach BI CHAN, con lai duoc PHEP.
+#
+# CANH BAO: KHONG dung CIDR rong cho IPMODE:WHITELIST - cac dich vu cloud (vd Google
+# Cloud) cho khach hang thue server CHUNG dai IP voi dich vu chinh, whitelist ca dai se vo
+# tinh tin tuong luon may chu cua ke xau neu ho thue IP trong dai do. CIDR chi an toan khi
+# dung o IPMODE:BLACKLIST (chan rong hon khong co hai).
+#
+# Danh sach IP duoi day LA DU LIEU CHINH THUC, lay tu:
+#   Google:   https://www.gstatic.com/ipranges/goog.json  (lay ngay 2026-12-30)
+#   Telegram: https://core.telegram.org/resources/cidr.txt (lay ngay 2026-12-30)
+# Cac dich vu nay doi IP/CDN lien tuc nen can TU TAI LAI tu 2 URL tren dinh ky de cap nhat.
+#
+# Facebook/Meta va Zalo/VNG KHONG cong bo chinh thuc dai IP - khong co du lieu dang tin cay
+# de dien vao day. Co the tra gan dung qua ASN (vd Facebook la AS32934, xem bgp.he.net/
+# AS32934#_prefixes) nhung khong dam bao day du/chinh xac bang nguon chinh thuc nhu tren.
+
+IPMODE:BLACKLIST
+
+# --- Google (132 dai IPv4 chinh thuc) ---
+IP:8.8.4.0/24
+IP:8.8.8.0/24
+IP:8.34.208.0/20
+IP:8.35.192.0/20
+IP:8.228.0.0/14
+IP:8.232.0.0/14
+IP:8.236.0.0/15
+IP:23.236.48.0/20
+IP:23.251.128.0/19
+IP:34.0.0.0/15
+IP:34.2.0.0/16
+IP:34.3.0.0/23
+IP:34.3.3.0/24
+IP:34.3.4.0/24
+IP:34.3.8.0/21
+IP:34.3.16.0/20
+IP:34.3.32.0/19
+IP:34.3.64.0/18
+IP:34.4.0.0/14
+IP:34.8.0.0/13
+IP:34.16.0.0/12
+IP:34.32.0.0/11
+IP:34.64.0.0/10
+IP:34.128.0.0/10
+IP:35.184.0.0/13
+IP:35.192.0.0/14
+IP:35.196.0.0/15
+IP:35.198.0.0/16
+IP:35.199.0.0/17
+IP:35.199.128.0/18
+IP:35.200.0.0/13
+IP:35.208.0.0/12
+IP:35.224.0.0/12
+IP:35.240.0.0/13
+IP:35.252.0.0/14
+IP:64.15.112.0/20
+IP:64.233.160.0/19
+IP:66.102.0.0/20
+IP:66.249.64.0/19
+IP:70.32.128.0/19
+IP:72.14.192.0/18
+IP:74.114.24.0/21
+IP:74.125.0.0/16
+IP:104.154.0.0/15
+IP:104.196.0.0/14
+IP:104.237.160.0/19
+IP:107.167.160.0/19
+IP:107.178.192.0/18
+IP:108.59.80.0/20
+IP:108.170.192.0/18
+IP:108.177.0.0/17
+IP:130.211.0.0/16
+IP:136.22.2.0/23
+IP:136.22.4.0/23
+IP:136.22.8.0/21
+IP:136.22.16.0/20
+IP:136.22.160.0/20
+IP:136.22.176.0/21
+IP:136.22.184.0/23
+IP:136.22.186.0/24
+IP:136.23.0.0/17
+IP:136.64.0.0/11
+IP:136.107.0.0/16
+IP:136.108.0.0/14
+IP:136.112.0.0/13
+IP:136.120.0.0/22
+IP:136.121.8.0/21
+IP:136.124.0.0/15
+IP:142.250.0.0/15
+IP:146.148.0.0/17
+IP:152.238.0.0/16
+IP:152.239.128.0/17
+IP:162.120.128.0/17
+IP:162.216.148.0/22
+IP:162.222.176.0/21
+IP:172.102.8.0/21
+IP:172.110.32.0/21
+IP:172.217.0.0/16
+IP:172.253.0.0/16
+IP:173.194.0.0/16
+IP:173.255.112.0/20
+IP:177.176.0.0/16
+IP:177.178.0.0/15
+IP:177.208.0.0/15
+IP:179.67.0.0/17
+IP:179.69.128.0/17
+IP:179.193.128.0/17
+IP:179.199.0.0/17
+IP:185.150.148.0/22
+IP:186.242.0.0/17
+IP:186.245.0.0/16
+IP:187.78.0.0/17
+IP:187.79.0.0/17
+IP:187.126.128.0/17
+IP:189.24.128.0/17
+IP:189.48.0.0/16
+IP:189.49.128.0/17
+IP:189.70.0.0/15
+IP:189.82.0.0/15
+IP:189.105.128.0/17
+IP:189.106.0.0/15
+IP:191.0.128.0/17
+IP:191.2.0.0/15
+IP:191.40.128.0/17
+IP:191.44.128.0/17
+IP:191.45.128.0/17
+IP:191.46.0.0/15
+IP:191.212.0.0/15
+IP:191.216.128.0/17
+IP:191.218.0.0/17
+IP:191.220.0.0/15
+IP:192.104.160.0/23
+IP:192.158.28.0/22
+IP:192.178.0.0/15
+IP:193.186.4.0/24
+IP:199.36.154.0/23
+IP:199.36.156.0/24
+IP:199.192.112.0/22
+IP:199.223.232.0/21
+IP:200.226.0.0/16
+IP:207.175.0.0/16
+IP:207.223.160.0/20
+IP:208.65.152.0/22
+IP:208.68.108.0/22
+IP:208.81.188.0/22
+IP:208.117.224.0/19
+IP:209.85.128.0/17
+IP:209.107.176.0/20
+IP:216.58.192.0/19
+IP:216.73.80.0/20
+IP:216.239.32.0/19
+IP:216.252.220.0/22
+
+# --- Telegram (chinh thuc, ca IPv4 va IPv6) ---
+IP:91.108.56.0/22
+IP:91.108.4.0/22
+IP:91.108.8.0/22
+IP:91.108.16.0/22
+IP:91.108.12.0/22
+IP:149.154.160.0/20
+IP:91.105.192.0/23
+IP:91.108.20.0/22
+IP:185.76.151.0/24
+IP:2001:b28:f23d::/48
+IP:2001:b28:f23f::/48
+IP:2001:67c:4e8::/48
+IP:2001:b28:f23c::/48
+IP:2a0a:f280::/32
