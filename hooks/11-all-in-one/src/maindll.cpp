@@ -4,7 +4,7 @@
 // dung cham toi code cua tinh nang khac. common.h/common.cpp la phan DUNG CHUNG (log, cau
 // hinh dlp_config, theo doi file cam/nhan noi dung, IsProcessRestricted).
 //
-// File nay (hookdll.cpp) CHI con dung 1 viec: DllMain goi Init/Attach/Detach/Shutdown cua
+// File nay (maindll.cpp) CHI con dung 1 viec: DllMain goi Init/Attach/Detach/Shutdown cua
 // tung module theo dung thu tu, khong chua logic hook nao ca.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>

@@ -1,5 +1,5 @@
-# Build hookdll.dll (gop in + clipboard + chong chup man hinh, TACH FILE theo tinh nang -
-# xem src/hookdll.cpp) + printtest.exe, ban 64-bit. Chay: .\build.ps1
+# Build maindll.dll (gop in + clipboard + chong chup man hinh, TACH FILE theo tinh nang -
+# xem src/maindll.cpp) + printtest.exe, ban 64-bit. Chay: .\build.ps1
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot
 . (Join-Path $here "..\..\scripts\common.ps1")
@@ -13,7 +13,7 @@ New-Item -ItemType Directory -Force -Path $bin | Out-Null
 # Nhieu .cpp bien dich chung vao 1 DLL duy nhat (khong phai nhieu DLL) - moi file 1 tinh
 # nang rieng, de sua 1 cai khong dong cham file khac.
 $hookSrcs = @(
-    (Join-Path $here "src\hookdll.cpp"),
+    (Join-Path $here "src\maindll.cpp"),
     (Join-Path $here "src\common.cpp"),
     (Join-Path $here "src\file_guard.cpp"),
     (Join-Path $here "src\print_guard.cpp"),
@@ -33,4 +33,4 @@ Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
     "/EHsc /Zi /I `"$detoursInc`" `"$testSrc`" /link /DEBUG gdi32.lib"
 
 Remove-Item (Join-Path $bin "*.obj") -ErrorAction SilentlyContinue
-Write-Host "OK: $bin\hookdll.dll, $bin\printtest.exe"
+Write-Host "OK: $bin\maindll.dll, $bin\printtest.exe"

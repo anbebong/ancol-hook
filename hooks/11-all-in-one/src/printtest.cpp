@@ -3,7 +3,7 @@
 //
 // Tham so thu 2 (tuy chon) - duong dan 1 file de MO, mo phong dung tinh huong "app dang
 // co/da tung co file cam mo" (vd nguoi dung dang xem file do trong app, roi bam in) DE
-// KIEM CHUNG hook tracking file mo trong hookdll.cpp - test duoc ca truong hop ten job
+// KIEM CHUNG hook tracking file mo trong common.cpp - test duoc ca truong hop ten job
 // KHONG chua tu khoa cam nhung van bi chan vi (da tung) mo file cam.
 //
 // Tham so thu 3 (tuy chon) - "closebefore": DONG handle NGAY SAU KHI MO (truoc khi in),
@@ -11,7 +11,7 @@
 // handle ngay, roi in SAU DO tu bo nho (khong con handle nao mo luc in). Phat hien qua
 // thuc nghiem tren VM that: neu khong co che do nay, demo se LUON mo phong sai - handle
 // giu mo xuyen suot KHONG giong app that, khien loi "theo doi file dang mo LUC IN" (da
-// sua, xem g_everOpenedForbidden trong hookdll.cpp) khong duoc test dung tinh huong that.
+// sua, xem g_everOpenedForbidden trong common.cpp) khong duoc test dung tinh huong that.
 #include <windows.h>
 #include <cstdio>
 

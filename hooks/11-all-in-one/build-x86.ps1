@@ -1,4 +1,4 @@
-# Build hookdll.dll (gop in + clipboard) + printtest.exe, BAN 32-BIT (x86) - can khi
+# Build maindll.dll (gop in + clipboard) + printtest.exe, BAN 32-BIT (x86) - can khi
 # inject vao app 32-bit that (vd Word 32-bit). Xem giai thich chi tiet trong
 # hooks/05-printing/build-x86.ps1. Chay: .\build-x86.ps1
 $ErrorActionPreference = "Stop"
@@ -29,7 +29,7 @@ New-Item -ItemType Directory -Force -Path $bin | Out-Null
 # Nhieu .cpp bien dich chung vao 1 DLL duy nhat (khong phai nhieu DLL) - moi file 1 tinh
 # nang rieng, de sua 1 cai khong dong cham file khac.
 $hookSrcs = @(
-    (Join-Path $here "src\hookdll.cpp"),
+    (Join-Path $here "src\maindll.cpp"),
     (Join-Path $here "src\common.cpp"),
     (Join-Path $here "src\file_guard.cpp"),
     (Join-Path $here "src\print_guard.cpp"),
@@ -52,4 +52,4 @@ Invoke-ClBuild32 "/EHsc /Zi /I `"$detoursInc`" `"$testSrc`" /link /DEBUG gdi32.l
 Copy-Item (Join-Path $detoursBin "withdll.exe") $bin -Force
 Remove-Item (Join-Path $bin "*.obj") -ErrorAction SilentlyContinue
 
-Write-Host "OK: $bin\hookdll.dll, $bin\printtest.exe, $bin\withdll.exe (x86)"
+Write-Host "OK: $bin\maindll.dll, $bin\printtest.exe, $bin\withdll.exe (x86)"

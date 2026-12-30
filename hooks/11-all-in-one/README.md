@@ -2,7 +2,7 @@
 
 `10-print-clipboard-screenshot` **van giu nguyen**, khong dong cham - thu muc nay la ban
 moi, doc lap. **CUNG 1 hanh vi, chi khac cach to chuc code**: thay vi don tat ca vao 1 file
-`hookdll.cpp` duy nhat (~940 dong, kho sua 1 tinh nang ma khong doc/dung cham code tinh
+`hookdll.cpp` duy nhat (ban 10-, ~940 dong, kho sua 1 tinh nang ma khong doc/dung cham code tinh
 nang khac), moi tinh nang duoc tach ra 1 cap file `.h`/`.cpp` rieng:
 
 ```
@@ -16,7 +16,7 @@ src/
   clipboard_guard.h / .cpp    - OpenClipboard/CloseClipboard/SetClipboardData/
                                 GetClipboardData/EmptyClipboard + shared memory.
   screenshot_guard.h / .cpp   - CreateWindowExW (chong chup man hinh) + window tracking.
-  hookdll.cpp                 - CHI con DllMain, goi Init/Attach/Detach/Shutdown cua
+  maindll.cpp                 - CHI con DllMain, goi Init/Attach/Detach/Shutdown cua
                                 tung module - khong chua logic hook nao.
 ```
 
@@ -83,7 +83,7 @@ lan luc khoi tao), cuoi cung WordPad chet truoc khi kip hien cua so chinh.
 
 **Sua**: dung macro `IS_INTRESOURCE` co san cua Windows (dinh nghia dung cho chinh tinh
 huong nay) de phat hien truoc khi `lpClassName`/`lpWindowName` la ATOM hay con tro chuoi
-that, truoc khi dua vao LogLine - xem ham `SafeStringOrAtom` trong `hookdll.cpp`. Da kiem
+that, truoc khi dua vao LogLine - xem ham `SafeStringOrAtom` trong `screenshot_guard.cpp`. Da kiem
 chung lai: WordPad khoi dong binh thuong, hien dung tieu de "Document - WordPad".
 
 (Nhan tien cung doi `EnumWindows` seed danh sach window co san ra khoi `DllMain` sang goi

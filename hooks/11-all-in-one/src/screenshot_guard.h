@@ -9,5 +9,5 @@ void ScreenshotGuard_Detach();
 void ScreenshotGuard_Shutdown();
 
 // True neu process nay la GUI subsystem va co hook CreateWindowExW dang hoat dong - dung
-// de in vao dong log luc attach (hookdll.cpp).
+// de in vao dong log luc attach (maindll.cpp).
 bool ScreenshotGuard_IsActive();
