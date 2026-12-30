@@ -11,6 +11,7 @@
 #include <locale.h>
 #include "common.h"
 #include "file_guard.h"
+#include "network_guard.h"
 #include "print_guard.h"
 #include "clipboard_guard.h"
 #include "screenshot_guard.h"
@@ -21,6 +22,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
 {
     if (reason == DLL_PROCESS_ATTACH) {
         Common_Init(hModule);
+        NetworkGuard_Init(hModule);
         PrintGuard_Init();
         ClipboardGuard_Init();
         ScreenshotGuard_Init();
@@ -28,15 +30,17 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         // KHONG goi EnumWindows o day - xem giai thich chi tiet (loader lock, crash that
         // tren WordPad) trong screenshot_guard.cpp (ApplyCaptureBlockToAllTrackedWindows).
 
+        NetworkGuard_Attach();
         FileGuard_Attach();
         PrintGuard_Attach();
         ClipboardGuard_Attach();
         ScreenshotGuard_Attach();
 
-        LogLine(L"=== attached (print+clipboard%s), pid=%lu === cau hinh: %zu keyword, %zu file, %zu thu muc\n",
+        LogLine(L"=== attached (print+clipboard+network%s), pid=%lu === cau hinh: %zu keyword, %zu file, %zu thu muc\n",
                  ScreenshotGuard_IsActive() ? L"+screenshot" : L", KHONG GUI nen bo qua screenshot",
                  GetCurrentProcessId(), g_cfg.keywords.size(), g_cfg.files.size(), g_cfg.dirs.size());
     } else if (reason == DLL_PROCESS_DETACH) {
+        NetworkGuard_Detach();
         FileGuard_Detach();
         PrintGuard_Detach();
         ClipboardGuard_Detach();

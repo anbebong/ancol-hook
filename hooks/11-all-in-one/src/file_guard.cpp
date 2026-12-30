@@ -1,5 +1,6 @@
 #include "file_guard.h"
 #include "common.h"
+#include "network_guard.h"
 #include <winternl.h>
 #include <detours.h>
 
@@ -95,12 +96,58 @@ static bool IsCreatingNewFileOutsideForbidden(
     return true;
 }
 
+// Lay duong dan tu ObjectAttributes de kiem tra vung cam, xu ly ca ten file TUONG DOI theo
+// 1 RootDirectory handle (xem giai thich chi tiet trong 07-network-monitor/src/hookdll.cpp).
+static void GetPathForCheck(POBJECT_ATTRIBUTES objAttr, wchar_t* outPath, size_t outPathCch)
+{
+    outPath[0] = L'\0';
+    if (!objAttr || !objAttr->ObjectName || !objAttr->ObjectName->Buffer) return;
+
+    wchar_t nameBuf[512] = L"";
+    USHORT len = objAttr->ObjectName->Length / sizeof(WCHAR);
+    if (len >= _countof(nameBuf)) len = _countof(nameBuf) - 1;
+    memcpy(nameBuf, objAttr->ObjectName->Buffer, len * sizeof(WCHAR));
+    nameBuf[len] = L'\0';
+
+    if (objAttr->RootDirectory != NULL) {
+        wchar_t dirPath[MAX_PATH];
+        DWORD n = GetFinalPathNameByHandleW(objAttr->RootDirectory, dirPath, MAX_PATH, FILE_NAME_NORMALIZED);
+        if (n > 0 && n < MAX_PATH) {
+            swprintf_s(outPath, outPathCch, L"%s\\%s", dirPath, nameBuf);
+            return;
+        }
+    }
+    wcsncpy_s(outPath, outPathCch, nameBuf, outPathCch - 1);
+}
+
 static NTSTATUS NTAPI DetourNtCreateFile(
     PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
     PIO_STATUS_BLOCK IoStatusBlock, PLARGE_INTEGER AllocationSize, ULONG FileAttributes,
     ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions,
     PVOID EaBuffer, ULONG EaLength)
 {
+    // Chan mo/doc file trong vung cam SAU KHI process (hoac ca nhom cha-con, vd Chrome) da
+    // ket noi toi 1 dia chi la - xem network_guard.h/.cpp. Dat TRUOC kiem tra Save-As vi day
+    // la dieu kien doc rieng (FILE_READ_DATA/GENERIC_READ), khong lien quan viec tao file moi.
+    if (HasRealContentReadAccess(DesiredAccess)) {
+        wchar_t netAddr[64];
+        if (NetworkGuard_IsBlocked(netAddr, _countof(netAddr))) {
+            wchar_t path[MAX_PATH];
+            GetPathForCheck(ObjectAttributes, path, _countof(path));
+            wchar_t norm[MAX_PATH];
+            bool inProtectedZone = dlp::IsForbiddenPath(g_cfg, path, norm, _countof(norm)) ||
+                                    dlp::ContainsForbiddenKeyword(g_cfg, path) ||
+                                    dlp::MatchesForbiddenFileName(g_cfg, dlp::FileNameOnly(path));
+            if (inProtectedZone) {
+                LogLine(L"BLOCKED NtCreateFile (mo/doc file) - process da ket noi toi dia chi la %s, "
+                         L"khong cho mo/doc file trong vung bao ve \"%s\" pid=%lu\n",
+                         netAddr, path, GetCurrentProcessId());
+                if (IoStatusBlock) { IoStatusBlock->Status = STATUS_ACCESS_DENIED; IoStatusBlock->Information = 0; }
+                return STATUS_ACCESS_DENIED;
+            }
+        }
+    }
+
     wchar_t newFilePath[MAX_PATH];
     if (IsProcessRestricted() &&
         IsCreatingNewFileOutsideForbidden(DesiredAccess, ObjectAttributes, CreateDisposition,

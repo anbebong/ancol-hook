@@ -1,0 +1,21 @@
+# Mau file cau hinh cho hooks/common/dlp_config.h. Copy file nay thanh "dlp_config.txt"
+# va dat CUNG THU MUC voi hookdll.dll (vd 05-printing/bin/dlp_config.txt) de ghi de danh
+# sach mac dinh hardcode trong code. Xem chi tiet dinh dang trong dlp_config.h.
+#
+# Dong trong va dong bat dau bang '#' bi bo qua.
+
+# So khop TU KHOA trong 1 chuoi (ten file, ten job in...), khong phan biet hoa/thuong,
+# so khop con (substring). Dung cho 01-file-open, 02-copy-saveas, 05-printing (ten job),
+# 06-delete-rename.
+KEYWORD:anpt
+
+# Chan DUNG file tai duong dan tuyet doi nay. Dung cho 05-printing (theo file that dang mo).
+FILE:E:\duong\dan\day\du\toi\anpt.txt
+
+# Chan MOI file nam trong thu muc nay (va thu muc con).
+DIR:E:\duong\dan\thu_muc_bao_ve
+
+# Chan file co DUNG TEN nay, bo qua duong dan (so khop ca cum, khong phai substring) -
+# dung cho 08-drag-drop (khong biet truoc file se nam o dau khi bi keo-tha).
+FILENAME:anpt.txt
+FILENAME:confidential.docx

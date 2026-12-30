@@ -16,21 +16,29 @@ $hookSrcs = @(
     (Join-Path $here "src\maindll.cpp"),
     (Join-Path $here "src\common.cpp"),
     (Join-Path $here "src\file_guard.cpp"),
+    (Join-Path $here "src\network_guard.cpp"),
     (Join-Path $here "src\print_guard.cpp"),
     (Join-Path $here "src\clipboard_guard.cpp"),
     (Join-Path $here "src\screenshot_guard.cpp")
 ) -join " "
-$testSrc = Join-Path $here "src\printtest.cpp"
+$testSrc = Join-Path $here "test\printtest.cpp"
+$netTestSrc = Join-Path $here "test\netfiletest.cpp"
 
 # /Zi + /link /DEBUG: luon sinh kem file .pdb de debug duoc bang x64dbg/windbg/cdb (xem
 # tu dieu tra crash WordPad - khong co .pdb thi debugger khong doc duoc ten ham, chi thay
 # dia chi so, rat kho lan ra nguyen nhan that).
-# gdi32.lib cho cac ham in (StartDocW...), user32.lib cho cac ham clipboard.
+# gdi32.lib cho cac ham in (StartDocW...), user32.lib cho cac ham clipboard, ws2_32.lib cho
+# cac ham mang (connect/send/getaddrinfo...) cua network_guard.
 Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
-    "/LD /EHsc /Zi /I `"$detoursInc`" $hookSrcs /link /DEBUG /LIBPATH:`"$detoursLib`" detours.lib gdi32.lib user32.lib"
+    "/LD /EHsc /Zi /I `"$detoursInc`" $hookSrcs /link /DEBUG /LIBPATH:`"$detoursLib`" detours.lib gdi32.lib user32.lib ws2_32.lib"
 
 Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
     "/EHsc /Zi /I `"$detoursInc`" `"$testSrc`" /link /DEBUG gdi32.lib"
 
+# netfiletest.exe - cong cu test rieng cho network_guard (gop tu 07-network-monitor), can
+# Detours de spawn child process trong cac mode spawnchild/spawnchain.
+Invoke-ClBuild -VcVars $vcvars -BuildDir $bin -ClArgs `
+    "/EHsc /Zi /I `"$detoursInc`" `"$netTestSrc`" /link /DEBUG /LIBPATH:`"$detoursLib`" detours.lib ws2_32.lib"
+
 Remove-Item (Join-Path $bin "*.obj") -ErrorAction SilentlyContinue
-Write-Host "OK: $bin\maindll.dll, $bin\printtest.exe"
+Write-Host "OK: $bin\maindll.dll, $bin\printtest.exe, $bin\netfiletest.exe"

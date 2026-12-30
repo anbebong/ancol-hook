@@ -32,11 +32,13 @@ $hookSrcs = @(
     (Join-Path $here "src\maindll.cpp"),
     (Join-Path $here "src\common.cpp"),
     (Join-Path $here "src\file_guard.cpp"),
+    (Join-Path $here "src\network_guard.cpp"),
     (Join-Path $here "src\print_guard.cpp"),
     (Join-Path $here "src\clipboard_guard.cpp"),
     (Join-Path $here "src\screenshot_guard.cpp")
 ) -join " "
-$testSrc = Join-Path $here "src\printtest.cpp"
+$testSrc = Join-Path $here "test\printtest.cpp"
+$netTestSrc = Join-Path $here "test\netfiletest.cpp"
 
 function Invoke-ClBuild32 {
     param([string]$ClArgs)
@@ -46,10 +48,14 @@ function Invoke-ClBuild32 {
 }
 
 # /Zi + /link /DEBUG: sinh kem file .pdb de debug duoc ban x86 (xem giai thich trong build.ps1).
-Invoke-ClBuild32 "/LD /EHsc /Zi /I `"$detoursInc`" $hookSrcs /link /DEBUG /LIBPATH:`"$detoursLib`" detours.lib gdi32.lib user32.lib"
+Invoke-ClBuild32 "/LD /EHsc /Zi /I `"$detoursInc`" $hookSrcs /link /DEBUG /LIBPATH:`"$detoursLib`" detours.lib gdi32.lib user32.lib ws2_32.lib"
 Invoke-ClBuild32 "/EHsc /Zi /I `"$detoursInc`" `"$testSrc`" /link /DEBUG gdi32.lib"
+
+# netfiletest.exe - cong cu test rieng cho network_guard (gop tu 07-network-monitor), can
+# Detours de spawn child process trong cac mode spawnchild/spawnchain.
+Invoke-ClBuild32 "/EHsc /Zi /I `"$detoursInc`" `"$netTestSrc`" /link /DEBUG /LIBPATH:`"$detoursLib`" detours.lib ws2_32.lib"
 
 Copy-Item (Join-Path $detoursBin "withdll.exe") $bin -Force
 Remove-Item (Join-Path $bin "*.obj") -ErrorAction SilentlyContinue
 
-Write-Host "OK: $bin\maindll.dll, $bin\printtest.exe, $bin\withdll.exe (x86)"
+Write-Host "OK: $bin\maindll.dll, $bin\printtest.exe, $bin\netfiletest.exe, $bin\withdll.exe (x86)"

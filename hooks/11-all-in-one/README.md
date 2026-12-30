@@ -16,13 +16,27 @@ src/
   clipboard_guard.h / .cpp    - OpenClipboard/CloseClipboard/SetClipboardData/
                                 GetClipboardData/EmptyClipboard + shared memory.
   screenshot_guard.h / .cpp   - CreateWindowExW (chong chup man hinh) + window tracking.
+  network_guard.h / .cpp      - connect/WSAConnect/send/WSASend/sendto/WSASendTo/
+                                getaddrinfo/GetAddrInfoW (gop tu 07-network-monitor) -
+                                chan mo/doc file sau khi process (hoac ca nhom cha-con,
+                                vd Chrome) ket noi toi dia chi la.
   maindll.cpp                 - CHI con DllMain, goi Init/Attach/Detach/Shutdown cua
                                 tung module - khong chua logic hook nao.
+test/
+  printtest.cpp, netfiletest.cpp - cac file .exe dung de TEST (khong phai code cua DLL),
+                                tach rieng khoi src/ de src/ chi con dung code bien dich
+                                vao maindll.dll.
 ```
 
-Moi file bien dich chung vao **1 DLL duy nhat** (xem `build.ps1`/`build-x86.ps1` liet ke
-ca 6 file `.cpp`), khong phai 6 DLL rieng. Muon sua 1 tinh nang (vd chi doi logic chan in)
-chi can mo dung `print_guard.cpp`, khong can doc qua code clipboard/screenshot/file.
+Moi file `.cpp` trong `src/` bien dich chung vao **1 DLL duy nhat** (`maindll.dll`, xem
+`build.ps1`/`build-x86.ps1` liet ke day du cac file), khong phai nhieu DLL rieng. Muon sua
+1 tinh nang (vd chi doi logic chan in) chi can mo dung `print_guard.cpp`, khong can doc qua
+code clipboard/screenshot/file/network.
+
+`network_guard.cpp` **khong tu hook `NtCreateFile`** (tranh hook TRUNG voi `file_guard.cpp`,
+ca hai cung nam trong 1 DLL) - thay vao do no export `NetworkGuard_IsBlocked()`, va
+`file_guard.cpp` tu goi ham nay trong `DetourNtCreateFile` cua chinh no truoc khi cho phep
+doc file trong vung cam.
 
 `screenshot_guard.cpp` khong include thang `common.h`-phu-thuoc-nguoc - no tu dang ky 1
 callback (`RegisterRestrictionDetectedCallback`) voi `common.cpp` de duoc goi lai dung
@@ -107,11 +121,23 @@ moi loai process.
 Giong 09/05: doc `dlp_config.txt` + nhan ADS (`dlp_label`), xem
 `hooks/common/dlp_config.h` / `hooks/common/dlp_label.h`.
 
+**Chua co san `dlp_config.txt`/`trusted_ips.txt` that** (khong commit vao git, moi may tu
+cau hinh rieng) - copy 2 file mau co san trong thu muc nay thanh ten that roi dat CUNG
+THU MUC voi `maindll.dll` (vd `bin\dlp_config.txt`, `bin\trusted_ips.txt`):
+```powershell
+Copy-Item dlp_config.sample.txt bin\dlp_config.txt
+Copy-Item trusted_ips.sample.txt bin\trusted_ips.txt
+```
+Khong co `dlp_config.txt` thi dung vung bao ve mac dinh hardcode trong code (tu khoa
+`anpt`, file `anpt.txt` canh DLL, va chinh thu muc chua DLL). Khong co `trusted_ips.txt`
+thi `network_guard` mac dinh che do WHITELIST, chi tin loopback/LAN rieng (moi dia chi
+cong khai khac deu bi coi la "la").
+
 ## Build
 
 ```powershell
-.\build.ps1       # 64-bit -> bin\hookdll.dll, bin\printtest.exe
-.\build-x86.ps1   # 32-bit -> bin.X86\hookdll.dll, bin.X86\printtest.exe, bin.X86\withdll.exe
+.\build.ps1       # 64-bit -> bin\maindll.dll, bin\printtest.exe, bin\netfiletest.exe
+.\build-x86.ps1   # 32-bit -> bin.X86\maindll.dll, bin.X86\printtest.exe, bin.X86\netfiletest.exe, bin.X86\withdll.exe
 ```
 
 ## Test
@@ -121,3 +147,33 @@ Giong 09/05: doc `dlp_config.txt` + nhan ADS (`dlp_label`), xem
   trong `dlp_config.txt` (hoac co nhan muc cao) bang chinh app do - cac window **tao SAU
   do** (hop thoai moi, v.v.) se bi chan chup; window tao **truoc khi mo file cam** thi
   khong bi anh huong (xem gioi han o tren). Thu chup bang Win+Shift+S de kiem tra.
+
+- **Network (chan mo file khi ket noi dia chi la)**: dung `test\netfiletest.cpp` (build ra
+  `bin\netfiletest.exe`), cung thu muc voi `maindll.dll` sau khi build. Can 3 file cau hinh
+  trong `bin\` (xem `trusted_ips.sample.txt` de biet cu phap day du):
+  ```
+  dlp_config.txt   ->  FILE:secret.txt
+  secret.txt       ->  (noi dung bat ky, vd "noi dung bi mat")
+  trusted_ips.txt  ->  MODE:WHITELIST   (de trong, moi IP ngoai LAN deu bi coi la "la")
+  ```
+  Chay qua `cmd /c` (KHONG goi thang tu Git Bash - bash nuot mat co `/d:...` cua `withdll.exe`
+  thanh duong dan, lam no bao sai cu phap):
+  ```powershell
+  cmd /c '..\..\..\Detours\bin.X64\withdll.exe /d:maindll.dll netfiletest.exe 8.8.8.8 53 secret.txt'
+  ```
+  Ket qua mong doi: `netfiletest.exe` in ra `Khong mo/doc duoc file "secret.txt", error=5`, va
+  `hook_log.txt` co dong `BLOCKED NtCreateFile ... secret.txt`.
+
+  **Test process con/chau (ghep nhom cha-con, mo phong Chrome)**: dung mode `spawnchain` -
+  process GOC tu ket noi dia chi la, cac process con/chau SAU do (KHONG tu ket noi gi) van
+  phai bi chan khi mo file, nho tu tinh ra chung 1 PID goc va doc duoc shared memory chung:
+  ```powershell
+  cmd /c '..\..\..\Detours\bin.X64\withdll.exe /d:maindll.dll netfiletest.exe spawnchain maindll.dll 8.8.8.8 53 secret.txt 3'
+  ```
+  (tham so cuoi `3` = do sau chuoi process, co the doi). Ket qua mong doi: dong cuoi cung
+  trong output la `[CON] Khong mo/doc duoc file "secret.txt", error=5` - tuc process o cap
+  SAU CUNG (khong he tu connect) van bi chan, va `hook_log.txt` co dong `BLOCKED NtCreateFile`
+  voi `pid` cua DUNG process cap cuoi do (khac pid cua process goc da connect).
+
+  Don file cau hinh/test (`dlp_config.txt`, `secret.txt`, `trusted_ips.txt`, `hook_log.txt`)
+  trong `bin\` sau khi test xong - cac file nay KHONG duoc commit vao git.
