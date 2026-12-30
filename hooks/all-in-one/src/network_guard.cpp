@@ -130,14 +130,26 @@ static bool IsSharedStateMarked(DWORD rootPid, wchar_t* outAddress, size_t outCc
 }
 
 // ============================================================================
-// Danh sach dia chi tin/la (trusted_ips.txt, cung thu muc maindll.dll) - xem giai thich
-// WHITELIST/BLACKLIST day du trong 07-network-monitor/src/hookdll.cpp.
+// Danh sach dia chi tin/la - gio DOC TU dlp_config.txt (dinh dang GOP, IPMODE:/IP:), KHONG
+// con tu doc rieng trusted_ips.txt - xem common.h (Config_SubscribeIpChanges) va
+// hooks/11-reload-config/DESIGN.md. Nho vay tu dong duoc RELOAD khi admin sua config, KHONG
+// can restart process (giong co che da ap dung cho file-rule). Xem giai thich WHITELIST/
+// BLACKLIST day du trong 07-network-monitor/src/hookdll.cpp.
+//
+// 2 phan TACH BIET, cung bao ve boi g_listIpsLock:
+//   - "config" (g_mode/g_listIps/g_listCidrs/g_listDomains): DEN TU dlp_config.txt, duoc
+//     THAY THE TOAN BO moi khi OnIpConfigChanged duoc goi (luc attach LAN DAU va moi lan
+//     reload thanh cong sau nay).
+//   - "hoc duoc luc chay" (g_learnedIps): rieng, KHONG bi anh huong boi reload - la cac IP
+//     ma CHINH APP tu resolve 1 ten mien (nam trong g_listDomains) luc dang chay, ghi nho
+//     lai de nhan ra ngay ca khi app ket noi thang toi IP do (khong resolve lai).
 // ============================================================================
 
 enum class FilterMode { Whitelist, Blacklist };
 static FilterMode g_mode = FilterMode::Whitelist;
-static std::vector<std::string> g_listIps;
-static std::vector<std::string> g_listDomains;
+static std::vector<std::string> g_listIps;      // tu config - THAY THE toan bo luc reload
+static std::vector<std::string> g_listDomains;  // tu config - THAY THE toan bo luc reload
+static std::vector<std::string> g_learnedIps;   // hoc duoc luc chay - KHONG bi reload xoa
 static CRITICAL_SECTION g_listIpsLock;
 
 struct CidrEntry {
@@ -179,36 +191,6 @@ static bool ParseCidr(const char* s, CidrEntry& out)
     return true;
 }
 
-static void ResolveDomainIntoList(const char* domain)
-{
-    std::string lowerEarly = domain;
-    for (auto& c : lowerEarly) c = (char)tolower((unsigned char)c);
-    g_listDomains.push_back(lowerEarly);
-
-    addrinfo hints = {0};
-    hints.ai_family = AF_UNSPEC;
-    addrinfo* result = nullptr;
-    if (getaddrinfo(domain, nullptr, &hints, &result) != 0) {
-        LogLine(L"network_guard: khong resolve duoc ten mien \"%hs\" trong trusted_ips.txt luc load\n", domain);
-        return;
-    }
-    size_t count = 0;
-    for (addrinfo* p = result; p; p = p->ai_next) {
-        char ip[INET6_ADDRSTRLEN] = {0};
-        if (p->ai_family == AF_INET) {
-            inet_ntop(AF_INET, &((sockaddr_in*)p->ai_addr)->sin_addr, ip, sizeof(ip));
-        } else if (p->ai_family == AF_INET6) {
-            inet_ntop(AF_INET6, &((sockaddr_in6*)p->ai_addr)->sin6_addr, ip, sizeof(ip));
-        } else {
-            continue;
-        }
-        g_listIps.push_back(ip);
-        count++;
-    }
-    freeaddrinfo(result);
-    LogLine(L"network_guard: resolve ten mien \"%hs\" ra %zu IP\n", domain, count);
-}
-
 static bool IsConfiguredDomain(const char* host)
 {
     if (!host) return false;
@@ -222,6 +204,8 @@ static void CheckAndMarkDomainResolve(const char* host, const addrinfo* result)
 {
     if (g_listDomains.empty() || !IsConfiguredDomain(host)) return;
 
+    // Ghi vao g_learnedIps (HOC DUOC luc chay) - KHONG dung g_listIps (den tu config, se bi
+    // THAY THE TOAN BO moi lan reload) de tranh mat du lieu hoc duoc khi admin sua config.
     EnterCriticalSection(&g_listIpsLock);
     size_t added = 0;
     for (const addrinfo* p = result; p; p = p->ai_next) {
@@ -234,50 +218,40 @@ static void CheckAndMarkDomainResolve(const char* host, const addrinfo* result)
             continue;
         }
         bool exists = false;
-        for (auto& e : g_listIps) if (_stricmp(e.c_str(), ip) == 0) { exists = true; break; }
-        if (!exists) { g_listIps.push_back(ip); added++; }
+        for (auto& e : g_learnedIps) if (_stricmp(e.c_str(), ip) == 0) { exists = true; break; }
+        if (!exists) { g_learnedIps.push_back(ip); added++; }
     }
     LeaveCriticalSection(&g_listIpsLock);
 
     if (added > 0) {
-        LogLine(L"network_guard: app tu resolve \"%hs\" - them %zu IP moi vao danh sach\n", host, added);
+        LogLine(L"network_guard: app tu resolve \"%hs\" - them %zu IP moi vao danh sach hoc duoc\n", host, added);
     }
 }
 
-static void LoadTrustedIps(const wchar_t* dllDir)
+// Goi tu Config_SubscribeIpChanges (common.h) - luc NetworkGuard_Init (dong bo NGAY voi
+// config da nap san) VA moi lan common.cpp reload dlp_config.txt thanh cong. THAY THE TOAN
+// BO phan "config" (g_mode/g_listIps/g_listCidrs/g_listDomains), KHONG dung toi
+// g_learnedIps (hoc duoc luc chay, rieng).
+static void OnIpConfigChanged(const ucfg::UnifiedConfig& cfg)
 {
-    wchar_t cfgPath[MAX_PATH];
-    swprintf_s(cfgPath, L"%strusted_ips.txt", dllDir);
-    FILE* f = _wfopen(cfgPath, L"r");
-    if (!f) {
-        LogLine(L"network_guard: khong co trusted_ips.txt - mac dinh WHITELIST, chi tin loopback/LAN rieng\n");
-        return;
+    EnterCriticalSection(&g_listIpsLock);
+    g_mode = cfg.ipBlacklist ? FilterMode::Blacklist : FilterMode::Whitelist;
+    g_listIps = cfg.ips;
+    g_listDomains = cfg.domains;
+    g_listCidrs.clear();
+    g_listCidrs.reserve(cfg.cidrs.size());
+    for (auto& c : cfg.cidrs) {
+        CidrEntry e;
+        e.family = c.family;
+        memcpy(e.addr, c.addr, sizeof(e.addr));
+        e.prefixLen = c.prefixLen;
+        g_listCidrs.push_back(e);
     }
-    char line[256];
-    while (fgets(line, sizeof(line), f)) {
-        size_t len = strlen(line);
-        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
-        if (len == 0 || line[0] == '#') continue;
-        if (_strnicmp(line, "MODE:", 5) == 0) {
-            const char* val = line + 5;
-            g_mode = (_stricmp(val, "BLACKLIST") == 0) ? FilterMode::Blacklist : FilterMode::Whitelist;
-            continue;
-        }
-        CidrEntry cidr;
-        if (strchr(line, '/') && ParseCidr(line, cidr)) {
-            g_listCidrs.push_back(cidr);
-        } else if (IsIpLiteral(line)) {
-            g_listIps.push_back(line);
-        } else {
-            WSADATA wsa;
-            bool startedHere = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
-            ResolveDomainIntoList(line);
-            if (startedHere) WSACleanup();
-        }
-    }
-    fclose(f);
-    LogLine(L"network_guard: doc trusted_ips.txt - che do %s - %zu dia chi + %zu dai CIDR\n",
-             g_mode == FilterMode::Blacklist ? L"BLACKLIST" : L"WHITELIST", g_listIps.size(), g_listCidrs.size());
+    LeaveCriticalSection(&g_listIpsLock);
+
+    LogLine(L"network_guard: nhan cau hinh IP moi tu dlp_config.txt - che do %s - %zu dia chi + %zu dai CIDR + %zu ten mien\n",
+             g_mode == FilterMode::Blacklist ? L"BLACKLIST" : L"WHITELIST",
+             cfg.ips.size(), cfg.cidrs.size(), cfg.domains.size());
 }
 
 static bool GetIpOnly(const sockaddr* sa, char* outIp, size_t outIpCch)
@@ -352,6 +326,7 @@ static bool IsInList(const char* ip)
     EnterCriticalSection(&g_listIpsLock);
     bool found = false;
     for (auto& t : g_listIps) if (_stricmp(t.c_str(), ip) == 0) { found = true; break; }
+    if (!found) for (auto& t : g_learnedIps) if (_stricmp(t.c_str(), ip) == 0) { found = true; break; }
     if (!found) for (auto& c : g_listCidrs) if (CidrContains(c, ip)) { found = true; break; }
     LeaveCriticalSection(&g_listIpsLock);
     return found;
@@ -509,14 +484,10 @@ void NetworkGuard_Init(HMODULE hModule)
     InitializeCriticalSection(&g_sharedCs);
     InitializeCriticalSection(&g_listIpsLock);
 
-    wchar_t dllPath[MAX_PATH];
-    GetModuleFileNameW(hModule, dllPath, MAX_PATH);
-    wchar_t* lastSlash = wcsrchr(dllPath, L'\\');
-    if (!lastSlash) return;
-    wchar_t dllDir[MAX_PATH];
-    size_t dirLen = lastSlash - dllPath + 1;
-    wcsncpy_s(dllDir, MAX_PATH, dllPath, dirLen);
-    LoadTrustedIps(dllDir);
+    // Dang ky nhan cau hinh IP (IPMODE:/IP: trong dlp_config.txt) - goi NGAY luc dang ky
+    // (Common_Init da chay truoc do trong maindll.cpp nen da co config san) VA moi lan
+    // common.cpp reload thanh cong sau nay (khong can restart process).
+    Config_SubscribeIpChanges(OnIpConfigChanged);
 }
 
 void NetworkGuard_Attach()

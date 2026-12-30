@@ -36,9 +36,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         ClipboardGuard_Attach();
         ScreenshotGuard_Attach();
 
-        LogLine(L"=== attached (print+clipboard+network%s), pid=%lu === cau hinh: %zu keyword, %zu file, %zu thu muc\n",
+        size_t nFiles, nDirs, nFilenames, nKeywords, nIps, nCidrs, nDomains;
+        Config_GetCounts(&nFiles, &nDirs, &nFilenames, &nKeywords, &nIps, &nCidrs, &nDomains);
+        LogLine(L"=== attached (print+clipboard+network%s), pid=%lu === cau hinh: %zu keyword, %zu file, %zu thu muc, %zu ip, %zu cidr, %zu domain\n",
                  ScreenshotGuard_IsActive() ? L"+screenshot" : L", KHONG GUI nen bo qua screenshot",
-                 GetCurrentProcessId(), g_cfg.keywords.size(), g_cfg.files.size(), g_cfg.dirs.size());
+                 GetCurrentProcessId(), nKeywords, nFiles, nDirs, nIps, nCidrs, nDomains);
     } else if (reason == DLL_PROCESS_DETACH) {
         NetworkGuard_Detach();
         FileGuard_Detach();

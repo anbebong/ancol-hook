@@ -69,14 +69,6 @@ static int WINAPI DetourStartDocW(HDC hdc, const DOCINFOW* lpdi)
     wchar_t forbiddenPath[MAX_PATH] = L"";
     bool hasForbiddenOpen = ProcessHasForbiddenFileOpen(forbiddenPath, _countof(forbiddenPath));
 
-    if (dlp::ContainsForbiddenKeyword(g_cfg, docName)) {
-        LogLine(L"BLOCKED StartDocW - ten tai lieu chua tu khoa cam: \"%s\" pid=%lu\n",
-                 docName, GetCurrentProcessId());
-        MarkBlocked(hdc);
-        SetLastError(ERROR_ACCESS_DENIED);
-        return 0;
-    }
-
     if (hasForbiddenOpen) {
         LogLine(L"BLOCKED StartDocW - process dang mo file cam \"%s\" (ten job in: \"%s\"), pid=%lu\n",
                  forbiddenPath, docName, GetCurrentProcessId());

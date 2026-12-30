@@ -91,7 +91,7 @@ static bool IsCreatingNewFileOutsideForbidden(
         wcsncpy_s(fullPath, nameBuf, _countof(fullPath) - 1);
     }
 
-    if (dlp::IsForbiddenPath(g_cfg, fullPath, outPath, outPathCch)) return false; // ghi NGAY TRONG vung cam - cho phep
+    if (IsForbiddenPathSafe(fullPath, outPath, outPathCch)) return false; // ghi NGAY TRONG vung cam - cho phep
     wcsncpy_s(outPath, outPathCch, fullPath, outPathCch - 1);
     return true;
 }
@@ -126,6 +126,10 @@ static NTSTATUS NTAPI DetourNtCreateFile(
     ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions,
     PVOID EaBuffer, ULONG EaLength)
 {
+    // Day la hook duoc goi lien tuc nhat trong moi process (dong vai "nhip tim" cho co che
+    // tu dong nap lai dlp_config.txt - xem Config_MaybeReload trong common.h/DESIGN.md).
+    Config_MaybeReload();
+
     // Chan mo/doc file trong vung cam SAU KHI process (hoac ca nhom cha-con, vd Chrome) da
     // ket noi toi 1 dia chi la - xem network_guard.h/.cpp. Dat TRUOC kiem tra Save-As vi day
     // la dieu kien doc rieng (FILE_READ_DATA/GENERIC_READ), khong lien quan viec tao file moi.
@@ -135,10 +139,7 @@ static NTSTATUS NTAPI DetourNtCreateFile(
             wchar_t path[MAX_PATH];
             GetPathForCheck(ObjectAttributes, path, _countof(path));
             wchar_t norm[MAX_PATH];
-            bool inProtectedZone = dlp::IsForbiddenPath(g_cfg, path, norm, _countof(norm)) ||
-                                    dlp::ContainsForbiddenKeyword(g_cfg, path) ||
-                                    dlp::MatchesForbiddenFileName(g_cfg, dlp::FileNameOnly(path));
-            if (inProtectedZone) {
+            if (IsFileSensitive(path, norm, _countof(norm))) {
                 LogLine(L"BLOCKED NtCreateFile (mo/doc file) - process da ket noi toi dia chi la %s, "
                          L"khong cho mo/doc file trong vung bao ve \"%s\" pid=%lu\n",
                          netAddr, path, GetCurrentProcessId());
@@ -183,11 +184,13 @@ static BOOL WINAPI DetourCloseHandle(HANDLE h)
 
 // ============================================================================
 // Chan copy/save-as file CAM ra ngoai - GOP TU 02-copy-saveas. Khac voi dieu kien
-// IsProcessRestricted() (ap dung cho ca process khi DA TUNG mo file cam, dung cho in/
-// clipboard/chup man hinh/Save As o NtCreateFile ben tren), o day chi xet DUNG file dang
-// duoc copy: chan NEU chinh file nguon cua lenh CopyFileW/CopyFileExW la file cam (dlp_config:
-// FILE:/DIR:) MA dich khong phai - cho phep copy/save-as qua lai BINH THUONG giua cac file
-// khong cam, ke ca khi process dang bi restricted vi ly do khac.
+// IsProcessRestricted() (kieu "sticky" - ap dung cho ca process khi DA TUNG mo file nhay
+// cam, dung cho in/clipboard/chup man hinh/Save As o NtCreateFile ben tren), o day la kieu
+// "ngay file hien tai": chan NEU chinh file nguon cua lenh CopyFileW/CopyFileExW nam trong
+// vung cam cau hinh (IsForbiddenPath - FILE:/DIR:, KHONG xet nhan - day la kiem soat theo
+// VI TRI luu tru, khac voi nhan la phan loai NOI DUNG) MA dich khong phai - cho phep copy/
+// save-as qua lai BINH THUONG giua cac file khong nam trong vung cam, ke ca khi process
+// dang bi restricted vi ly do khac.
 // ============================================================================
 
 static BOOL (WINAPI *TrueCopyFileW)(LPCWSTR, LPCWSTR, BOOL) = CopyFileW;
@@ -195,9 +198,10 @@ static BOOL (WINAPI *TrueCopyFileExW)(LPCWSTR, LPCWSTR, LPPROGRESS_ROUTINE, LPVO
 
 static BOOL WINAPI DetourCopyFileW(LPCWSTR lpExistingFileName, LPCWSTR lpNewFileName, BOOL bFailIfExists)
 {
+    Config_MaybeReload();
     wchar_t srcNorm[MAX_PATH], dstNorm[MAX_PATH];
-    bool srcForbidden = lpExistingFileName && dlp::IsForbiddenPath(g_cfg, lpExistingFileName, srcNorm, MAX_PATH);
-    bool dstForbidden = lpNewFileName && dlp::IsForbiddenPath(g_cfg, lpNewFileName, dstNorm, MAX_PATH);
+    bool srcForbidden = lpExistingFileName && IsForbiddenPathSafe(lpExistingFileName, srcNorm, MAX_PATH);
+    bool dstForbidden = lpNewFileName && IsForbiddenPathSafe(lpNewFileName, dstNorm, MAX_PATH);
 
     if (srcForbidden && !dstForbidden) {
         LogLine(L"BLOCKED CopyFileW - nguon la file cam, dich o ngoai vung cam: \"%s\" -> \"%s\" pid=%lu\n",
@@ -218,9 +222,10 @@ static BOOL WINAPI DetourCopyFileExW(
     LPCWSTR lpExistingFileName, LPCWSTR lpNewFileName, LPPROGRESS_ROUTINE lpProgressRoutine,
     LPVOID lpData, LPBOOL pbCancel, DWORD dwCopyFlags)
 {
+    Config_MaybeReload();
     wchar_t srcNorm[MAX_PATH], dstNorm[MAX_PATH];
-    bool srcForbidden = lpExistingFileName && dlp::IsForbiddenPath(g_cfg, lpExistingFileName, srcNorm, MAX_PATH);
-    bool dstForbidden = lpNewFileName && dlp::IsForbiddenPath(g_cfg, lpNewFileName, dstNorm, MAX_PATH);
+    bool srcForbidden = lpExistingFileName && IsForbiddenPathSafe(lpExistingFileName, srcNorm, MAX_PATH);
+    bool dstForbidden = lpNewFileName && IsForbiddenPathSafe(lpNewFileName, dstNorm, MAX_PATH);
 
     if (srcForbidden && !dstForbidden) {
         LogLine(L"BLOCKED CopyFileExW - nguon la file cam, dich o ngoai vung cam: \"%s\" -> \"%s\" pid=%lu\n",

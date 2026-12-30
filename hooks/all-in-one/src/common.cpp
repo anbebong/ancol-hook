@@ -3,9 +3,10 @@
 #include <cstdio>
 #include <cstdarg>
 
-dlp::Config g_cfg;
 wchar_t g_logPath[MAX_PATH] = {0};
 wchar_t g_processName[MAX_PATH] = {0}; // ten file .exe cua process bi inject, vd "WINWORD.EXE"
+static wchar_t g_configPath[MAX_PATH] = {0};
+static wchar_t g_dllDir[MAX_PATH] = {0};
 
 static CRITICAL_SECTION g_cs;
 static __declspec(thread) bool t_inLog = false;
@@ -25,23 +26,137 @@ static void InitPaths(HMODULE hModule)
     wchar_t* lastSlash = wcsrchr(dllPath, L'\\');
     if (!lastSlash) {
         wcscpy_s(g_logPath, MAX_PATH, L"hook_log.txt");
+        wcscpy_s(g_configPath, MAX_PATH, L"dlp_config.txt");
+        wcscpy_s(g_dllDir, MAX_PATH, L"");
         return;
     }
 
-    wchar_t dllDir[MAX_PATH];
     size_t dirLen = lastSlash - dllPath + 1;
-    wcsncpy_s(dllDir, MAX_PATH, dllPath, dirLen);
+    wcsncpy_s(g_dllDir, MAX_PATH, dllPath, dirLen);
     wcsncpy_s(g_logPath, MAX_PATH, dllPath, dirLen);
     wcscat_s(g_logPath, MAX_PATH, L"hook_log.txt");
+    wcsncpy_s(g_configPath, MAX_PATH, dllPath, dirLen);
+    wcscat_s(g_configPath, MAX_PATH, L"dlp_config.txt");
+}
 
-    if (!dlp::LoadConfig(dllDir, g_cfg)) {
-        g_cfg.keywords.push_back(L"anpt");
+// ============================================================================
+// Cau hinh (UnifiedConfig) - co che tu dong nap lai. Xem thiet ke day du (ly do, rang
+// buoc, luong xu ly, ket qua test rieng truoc khi ap dung vao day) trong
+// hooks/11-reload-config/DESIGN.md. BAN RUT GON: 1 lan check, khong cho xac nhan on dinh
+// lan 2 (viec sua file da duoc gioi han nen chap nhan rui ro con lai doi lay do tre chi
+// ~N giay thay vi ~2N).
+// ============================================================================
+
+static const LONGLONG kConfigCheckIntervalMs = 30000;
+
+static ucfg::UnifiedConfig* volatile g_cfgPtr = nullptr;
+static SRWLOCK g_cfgLock = SRWLOCK_INIT;
+
+static volatile LONG64 g_lastCheckTick = 0;
+static FILETIME g_lastKnownWriteTime = {0, 0};
+
+static IpConfigChangedCallback g_ipConfigCallback = nullptr;
+
+static bool SameFileTime(const FILETIME& a, const FILETIME& b)
+{
+    return a.dwLowDateTime == b.dwLowDateTime && a.dwHighDateTime == b.dwHighDateTime;
+}
+
+// Parse toan bo dlp_config.txt (dinh dang GOP) thanh 1 UnifiedConfig MOI, cap phat heap,
+// hoan toan doc lap voi g_cfgPtr dang dung. Neu khong doc duoc/0 rule hop le, dien gia tri
+// mac dinh (giong hanh vi cu) de luon co it nhat 1 rule hoat dong ngay ca khi chua tao
+// file cau hinh.
+static ucfg::UnifiedConfig* ParseConfigFresh(bool* ok)
+{
+    ucfg::UnifiedConfig* cfg = new ucfg::UnifiedConfig();
+    *ok = ucfg::LoadUnified(g_dllDir, *cfg);
+    if (!*ok) {
+        cfg->file.keywords.push_back(L"anpt");
         wchar_t defaultFile[MAX_PATH];
-        wcscpy_s(defaultFile, dllDir);
+        wcscpy_s(defaultFile, g_dllDir);
         wcscat_s(defaultFile, L"anpt.txt");
-        g_cfg.files.push_back(defaultFile);
-        g_cfg.dirs.push_back(dllDir);
+        cfg->file.files.push_back(defaultFile);
+        cfg->file.dirs.push_back(g_dllDir);
     }
+    return cfg;
+}
+
+void Config_MaybeReload()
+{
+    LONGLONG now = (LONGLONG)GetTickCount64();
+    LONGLONG last = g_lastCheckTick;
+    if (now - last < kConfigCheckIntervalMs) return;
+    if (InterlockedCompareExchange64(&g_lastCheckTick, now, last) != last) return;
+
+    WIN32_FILE_ATTRIBUTE_DATA attr;
+    if (!GetFileAttributesExW(g_configPath, GetFileExInfoStandard, &attr)) {
+        LogLine(L"RELOAD config - khong doc duoc thuoc tinh \"%s\" (file bi xoa?) - giu cau hinh cu\n", g_configPath);
+        return;
+    }
+    FILETIME ftNow = attr.ftLastWriteTime;
+    if (SameFileTime(ftNow, g_lastKnownWriteTime)) return;
+
+    LogLine(L"RELOAD config - phat hien timestamp doi - dang doc lai dlp_config.txt...\n");
+    bool ok;
+    ucfg::UnifiedConfig* fresh = ParseConfigFresh(&ok);
+
+    ucfg::UnifiedConfig* current = g_cfgPtr;
+    size_t currentRuleCount = current ? ucfg::RuleCount(*current) : 0;
+
+    if (!ok && currentRuleCount > 0) {
+        LogLine(L"RELOAD config - config moi khong hop le/rong (dang dung co %zu rule) - BO QUA, giu cau hinh cu\n",
+                 currentRuleCount);
+        delete fresh;
+        g_lastKnownWriteTime = ftNow;
+        return;
+    }
+
+    AcquireSRWLockExclusive(&g_cfgLock);
+    ucfg::UnifiedConfig* old = g_cfgPtr;
+    g_cfgPtr = fresh;
+    g_lastKnownWriteTime = ftNow;
+    ReleaseSRWLockExclusive(&g_cfgLock);
+    delete old;
+
+    LogLine(L"RELOAD config - DA AP DUNG: %zu file, %zu dir, %zu filename, %zu keyword, %zu ip, %zu cidr, %zu domain (mode=%s)\n",
+             fresh->file.files.size(), fresh->file.dirs.size(), fresh->file.filenames.size(),
+             fresh->file.keywords.size(), fresh->ips.size(), fresh->cidrs.size(), fresh->domains.size(),
+             fresh->ipBlacklist ? L"BLACKLIST" : L"WHITELIST");
+
+    if (g_ipConfigCallback) g_ipConfigCallback(*fresh);
+}
+
+bool IsForbiddenPathSafe(const wchar_t* rawPath, wchar_t* outNormalized, size_t outCch)
+{
+    AcquireSRWLockShared(&g_cfgLock);
+    ucfg::UnifiedConfig* cfg = g_cfgPtr;
+    bool forbidden = cfg && dlp::IsForbiddenPath(cfg->file, rawPath, outNormalized, outCch);
+    ReleaseSRWLockShared(&g_cfgLock);
+    return forbidden;
+}
+
+void Config_GetCounts(size_t* outFiles, size_t* outDirs, size_t* outFilenames,
+                       size_t* outKeywords, size_t* outIps, size_t* outCidrs, size_t* outDomains)
+{
+    AcquireSRWLockShared(&g_cfgLock);
+    ucfg::UnifiedConfig* cfg = g_cfgPtr;
+    if (outFiles) *outFiles = cfg ? cfg->file.files.size() : 0;
+    if (outDirs) *outDirs = cfg ? cfg->file.dirs.size() : 0;
+    if (outFilenames) *outFilenames = cfg ? cfg->file.filenames.size() : 0;
+    if (outKeywords) *outKeywords = cfg ? cfg->file.keywords.size() : 0;
+    if (outIps) *outIps = cfg ? cfg->ips.size() : 0;
+    if (outCidrs) *outCidrs = cfg ? cfg->cidrs.size() : 0;
+    if (outDomains) *outDomains = cfg ? cfg->domains.size() : 0;
+    ReleaseSRWLockShared(&g_cfgLock);
+}
+
+void Config_SubscribeIpChanges(IpConfigChangedCallback cb)
+{
+    g_ipConfigCallback = cb;
+    AcquireSRWLockShared(&g_cfgLock);
+    ucfg::UnifiedConfig* cfg = g_cfgPtr;
+    if (cfg && cb) cb(*cfg); // dong bo NGAY voi config da nap san (vd luc NetworkGuard_Attach chay sau Common_Init)
+    ReleaseSRWLockShared(&g_cfgLock);
 }
 
 void LogLine(const wchar_t* fmt, ...)
@@ -94,6 +209,20 @@ void RegisterRestrictionDetectedCallback(RestrictionDetectedCallback cb)
     g_restrictionCallback = cb;
 }
 
+// DINH NGHIA DUY NHAT cho "file nhay cam" - xem giai thich day du trong common.h. Ham nay
+// la STATELESS (chi xet dung file "rawPath" ngay luc goi, khong nho gi ve qua khu) - dung
+// cho moi noi can xac dinh dung doi tuong, ke ca cac ham TrackIfForbidden/TrackLabelIfHigh
+// (kieu "sticky") lan CopyFileW/chan doc sau ket noi mang la (kieu "ngay file hien tai").
+bool IsFileSensitive(const wchar_t* rawPath, wchar_t* outNormalized, size_t outCch)
+{
+    if (IsForbiddenPathSafe(rawPath, outNormalized, outCch)) return true;
+    if (!dlp_label::HasScannableExtension(outNormalized)) return false;
+
+    dlp_label::Label lbl = dlp_label::GetLabel(outNormalized);
+    if (!lbl.found || !lbl.verified) return false;
+    return lbl.level >= LABEL_BLOCK_THRESHOLD;
+}
+
 void TrackLabelIfHigh(const wchar_t* normalizedPath, ACCESS_MASK desiredAccess)
 {
     if (!normalizedPath || _wcsicmp(normalizedPath, g_logPath) == 0) return;
@@ -137,7 +266,7 @@ void TrackIfForbidden(HANDLE h, const wchar_t* fullPath, ACCESS_MASK desiredAcce
 {
     if (h == INVALID_HANDLE_VALUE || h == nullptr || !fullPath) return;
     wchar_t normalized[MAX_PATH];
-    if (!dlp::IsForbiddenPath(g_cfg, fullPath, normalized, _countof(normalized))) return;
+    if (!IsForbiddenPathSafe(fullPath, normalized, _countof(normalized))) return;
     if (_wcsicmp(normalized, g_logPath) == 0) return;
 
     if (!HasRealContentReadAccess(desiredAccess)) {
@@ -212,10 +341,23 @@ void Common_Init(HMODULE hModule)
     InitPaths(hModule);
     InitializeCriticalSection(&g_cs);
     InitializeCriticalSection(&g_trackCs);
+
+    // Nap cau hinh LAN DAU - ghi luon g_lastKnownWriteTime = timestamp that cua file NGAY
+    // LUC NAY, de lan check DAU TIEN sau nay thay "giong" neu khong ai sua gi them - tranh
+    // 1 lan reload "khong can thiet" ngay sau khi vua moi nap. Xem chi tiet trong
+    // hooks/11-reload-config/DESIGN.md.
+    bool initOk;
+    g_cfgPtr = ParseConfigFresh(&initOk);
+    WIN32_FILE_ATTRIBUTE_DATA attr;
+    if (GetFileAttributesExW(g_configPath, GetFileExInfoStandard, &attr)) {
+        g_lastKnownWriteTime = attr.ftLastWriteTime;
+    }
 }
 
 void Common_Shutdown()
 {
+    delete g_cfgPtr;
+    g_cfgPtr = nullptr;
     DeleteCriticalSection(&g_trackCs);
     DeleteCriticalSection(&g_cs);
 }
